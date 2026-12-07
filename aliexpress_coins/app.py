@@ -144,6 +144,7 @@ TEXT = {
             "codes are saved on your account. No order is placed.",
         "c_accepted": "Accepted", "c_minimum": "Below minimum", "c_rejected": "Rejected",
         "c_unknown": "Unclear", "c_pending": "Not tried", "c_error": "Coupon run failed",
+        "c_more": "{n} codes", "c_last": "Last run",
         "c_terms": "R$ {discount} off from R$ {minimum}",
         "import": "Import login from a computer",
         "i_note": "Already logged in to AliExpress in Chrome on your computer? Bring that login here "
@@ -192,6 +193,7 @@ TEXT = {
             "códigos aceitos ficarem salvos na conta. Nenhum pedido é feito.",
         "c_accepted": "Aceito", "c_minimum": "Abaixo do mínimo", "c_rejected": "Recusado",
         "c_unknown": "Incerto", "c_pending": "Não testado", "c_error": "Falha ao aplicar cupons",
+        "c_more": "{n} códigos", "c_last": "Última execução",
         "c_terms": "R$ {discount} de desconto a partir de R$ {minimum}",
         "import": "Importar login do computador",
         "i_note": "Já está logado no AliExpress no Chrome do computador? Traga esse login para cá em "
@@ -1003,6 +1005,11 @@ async def websockify(request):
     return ws
 
 
+def short_urls(text):
+    """Long links in an error message, cut to their host and path."""
+    return re.sub(r"https?://([^/\s?#]+)([^\s?#)]*)[^\s)]*", lambda m: m[1] + m[2], text)
+
+
 def fmt_time(iso):
     try:
         return datetime.datetime.fromisoformat(iso).strftime("%Y-%m-%d %H:%M")
@@ -1077,7 +1084,8 @@ async def index(request):
             body = "".join(f"<h3>{h}</h3><ul>{''.join(f'<li>{html.escape(i)}</li>' for i in items)}</ul>"
                            for h, items in sections if items) or f'<p class="note">{t["no_tasks"]}</p>'
         if tk.get("detail"):
-            body += f'<p class="note">{html.escape(tk["detail"])}</p>'
+            alert = f'<p class="alert warn">{html.escape(tk["detail"])}</p>'
+            body = alert if not items else body + alert
         if any(i.get("why") == "ads" and i["state"] != "done" for i in items or []):
             body += f'<p class="note">{t["ads_note"]}</p>'
         head_actions = ""
@@ -1086,18 +1094,18 @@ async def index(request):
                             + button("/login/start", t["by_hand"], "text", "get"))
         foot = f'<div class="card-foot">{head_actions}</div>' if head_actions else ""
         task_list = f'<section class="card tasks"><h2>{t["tasks"]}</h2>{body}{foot}</section>'
-    rows = []
-    for i in cp.get("items") or []:
+    def coupon_row(i):
         terms = t["c_terms"].format(**i) if i.get("minimum") else ""
         note = " · ".join(filter(None, [terms, i.get("msg")]))
-        rows.append(f'<li><span class="chip c-{i["state"]}">{t["c_" + i["state"]]}</span>'
-                    f'<span class="title"><code>{html.escape(i["code"])}</code>'
-                    f'{f"<small>{html.escape(note)}</small>" if note else ""}</span></li>')
-    head = f'<p class="note">{t["c_running"]}</p>' if coupons_running else ""
+        return (f'<li><span class="chip c-{i["state"]}">{t["c_" + i["state"]]}</span>'
+                f'<span class="title"><code>{html.escape(i["code"])}</code>'
+                f'{f"<small>{html.escape(note)}</small>" if note else ""}</span></li>')
+
+    head = f'<p class="alert busy">{t["c_running"]}</p>' if coupons_running else ""
     if cp.get("status") in ("error", "session_expired"):
-        head = f'<p class="note">{t["c_error"]}: {html.escape(cp.get("detail") or "")}</p>'
+        head = f'<p class="alert bad"><b>{t["c_error"]}</b>{html.escape(short_urls(cp.get("detail") or ""))}</p>'
     elif cp.get("detail") and not coupons_running:
-        head = f'<p class="note">{html.escape(cp["detail"])}</p>'
+        head = f'<p class="note">{html.escape(short_urls(cp["detail"]))}</p>'
     form = ""
     if idle:
         form = (f'<form class="coupon-form" method="post" action="{base}/api/coupons">'
@@ -1107,9 +1115,23 @@ async def index(request):
                 f'{html.escape(cp.get("text") or "")}</textarea></label>'
                 f'<p class="note">{t["c_note"]}</p>'
                 f'<button class="btn primary">{t["c_apply"]}</button></form>')
-    results = '<ul class="list coupons">' + "".join(rows) + "</ul>" if rows else ""
+    # Codes that saved something stay in view; the rest fold away once the list is long.
+    items = cp.get("items") or []
+    keep = [i for i in items if i["state"] in ("accepted", "minimum")] if len(items) > 4 else items
+    rest = [i for i in items if i not in keep]
+    results = ""
+    if keep:
+        results += '<ul class="list coupons">' + "".join(map(coupon_row, keep)) + "</ul>"
+    if rest:
+        counts = collections.Counter(i["state"] for i in rest)
+        summary = " · ".join(f'{n} {t["c_" + k].lower()}' for k, n in counts.most_common())
+        results += (f'<details class="fold"><summary>{t["c_more"].format(n=len(rest))}'
+                    f'<small>{html.escape(summary)}</small></summary>'
+                    f'<ul class="list coupons">{"".join(map(coupon_row, rest))}</ul></details>')
+    if results:
+        results = f'<h3>{t["c_last"]}</h3>{results}'
     coupon_card = (f'<section class="card"><h2>{t["coupons"]}</h2>{head}'
-                   f'{results}{form}</section>')
+                   f'{form}{results}</section>')
     li = st.get("login_import") or {}
     i_head = ""
     if li.get("error"):
@@ -1155,8 +1177,8 @@ async def index(request):
         extra=extra,
         actions=actions,
         icon=ICONS[TONE.get(status, "idle")],
-        tasks=task_list,
-        side=coupon_card + import_card,
+        tasks=task_list + import_card,  # the short cards on the left, coupons (long) on the right
+        side=coupon_card,
         shot=shot,
         help=t["help"],
     )

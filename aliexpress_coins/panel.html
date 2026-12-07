@@ -41,6 +41,11 @@ $refresh
   .note { margin: 0 0 8px; color: var(--muted); }
   .note:empty { display: none; }
   .warn-text { color: var(--warn); }
+  .alert { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; color: var(--c); background: var(--cbg); }
+  .alert b { display: block; font-weight: 500; }
+  .fold { margin-top: 4px; }
+  .fold summary { cursor: pointer; padding: 10px 0; border-top: 1px solid var(--line); color: var(--link); font-weight: 500; }
+  .fold summary small { margin-left: 8px; color: var(--muted); font-weight: 400; }
 
   /* Status: icon and text, the numbers, then the actions; wraps on a phone. */
   .hero { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px; padding: 20px 24px; }
@@ -87,9 +92,10 @@ $refresh
 
   /* Tasks on the left, coupons and login on the right; one column on a phone. */
   .cols { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-  .cols > .main { flex: 999 1 520px; min-width: 0; }
+  .cols > .main { flex: 999 1 520px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .cols > .main:empty { display: none; }
-  .cols > .side { flex: 1 1 340px; min-width: 0; display: grid; gap: 16px; }
+  .cols > .side { flex: 1 1 340px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .card { min-width: 0; overflow-wrap: anywhere; }
   .card-foot { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px -10px -6px; }
   .card-foot .btn.text { text-align: left; line-height: 1.3; }
 
@@ -114,7 +120,8 @@ $refresh
   .chip.c-minimum { --c: var(--warn); --cbg: var(--warn-bg); }
   .chip.c-rejected { --c: var(--bad); --cbg: var(--bad-bg); }
   .chip.c-unknown, .chip.c-pending { --c: var(--idle); --cbg: var(--idle-bg); }
-  .list.coupons { margin-bottom: 8px; }
+  .list.coupons { margin-bottom: 0; }
+  .card h3:first-of-type { margin-top: 18px; }
   .title code { font: 500 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
 
   .coupon-form { display: grid; gap: 10px; margin-top: 8px; }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.2
+
+- Panel: a long error no longer pushes the coupons card off the screen; links in
+  errors are cut to their host and path.
+- Coupons: the form comes first and a failed run shows as a red box. In the last
+  run's results, accepted and below-minimum codes stay in view and the rest fold
+  under one line ("9 codes · 9 not tried").
+- Coin tasks: a list that did not load shows one warning instead of two notes.
+- The login import card moves under the tasks, so the two columns are about as tall.
+
 ## 0.8.1
 
 - New panel look, in Home Assistant's style: the status, its numbers and the main
