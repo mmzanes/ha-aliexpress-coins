@@ -7,10 +7,6 @@ drives the same binary and profile through Playwright.
   GET  /              status page (ingress panel)
   POST /login/start   open the coins page and expose the screen over noVNC
   POST /login/stop    close the login browser
-  POST /login/import  cookies=<cookies from your own browser>: load them into the
-                      add-on's profile instead of logging in over noVNC, then check in
-  stdin {"cookies": <cookie JSON list or text>}  same, from HA (the browser extension
-                      in browser_extension/ sends this); a login already imported is skipped
   GET  /websockify    noVNC websocket <-> x11vnc bridge
   POST /api/collect   run the check-in (HA shell_command / rest_command)
   POST /api/tasks     run only the extra coin tasks; force=<taskId> also tries a
@@ -20,6 +16,14 @@ drives the same binary and profile through Playwright.
   POST /api/coupons   apply coupon codes to a product: url=<product link>,
                       codes=<pasted text>; never places an order
   stdin {"coupons": "<pasted text>", "url": "<product link>"}  same, from HA
+  POST /login/import  replace the login with cookies pasted in the panel
+  POST /login/token   make a new token for the extension
+
+On IMPORT_PORT (off unless mapped in the add-on's Network settings), for the
+Chrome extension in extension/; every request needs the panel's token:
+
+  GET  /ping          check the address and token
+  POST /api/login     replace the login with the cookies in the body
 """
 import asyncio
 import collections
@@ -29,6 +33,7 @@ import html
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import string
@@ -41,8 +46,8 @@ from aiohttp import ClientSession, WSMsgType, web
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
-import cookie_import
 import coupons
+import login_import
 
 DATA = "/data"
 PROFILE = f"{DATA}/profile"
@@ -52,6 +57,8 @@ RUN_FILE = f"{DATA}/last_run.json"
 SHOT_FILE = f"{DATA}/last.png"
 SEEN_FILE = f"{DATA}/seen_tasks.json"
 COUPON_RUN_FILE = f"{DATA}/last_coupons.json"
+TOKEN_FILE = f"{DATA}/import_token"
+IMPORT_PORT = 8100
 PANEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "panel.html")
 COIN_URL = "https://m.aliexpress.com/p/coin-index/index.html"
 DISPLAY = ":99"
@@ -60,7 +67,7 @@ CHROME = sorted(glob.glob("/ms-playwright/chromium-*/chrome-linux/chrome"))[-1]
 LOGIN_TIMEOUT = 15 * 60
 SENSOR = "sensor.aliexpress_coins"
 # Login ticket cookies: set at login with a ~1 year expiry, never refreshed by visits.
-LOGIN_COOKIES = cookie_import.LOGIN_COOKIES
+LOGIN_COOKIES = ("xman_t", "xman_us_t")
 
 
 def load_options():
@@ -138,18 +145,21 @@ TEXT = {
         "c_accepted": "Accepted", "c_minimum": "Below minimum", "c_rejected": "Rejected",
         "c_unknown": "Unclear", "c_pending": "Not tried", "c_error": "Coupon run failed",
         "c_terms": "R$ {discount} off from R$ {minimum}",
+        "import": "Import login from a computer",
+        "i_note": "Already logged in to AliExpress in Chrome on your computer? Bring that login here "
+                  "instead of logging in again in the phone browser. Use the extension in the "
+                  "repository's extension/ folder, or paste cookies exported as JSON or cookies.txt.",
+        "i_paste": "Exported cookies", "i_apply": "Import login",
+        "i_ok": "Login imported ({count} cookies) on {at}. Tap Check in now to test it.",
+        "i_error": "Import failed",
+        "i_ext": "Extension setup code", "i_copy": "Copy",
+        "i_code_note": "Paste this code in the extension. If the address part is not how your computer "
+                       "reaches Home Assistant, change it (for example to its IP address).",
+        "i_port_off": "Direct sending is off. To use it, set a port for 8100/tcp on the add-on's "
+                      "Configuration tab, under Network, and restart the add-on.",
+        "i_new_token": "Make a new token",
         "help": "Log in once with the browser button. Home Assistant then triggers the daily "
                 "check-in; see the add-on's Documentation tab.",
-        "i_title": "Log in with your own browser",
-        "i_steps": "Log in to AliExpress in your own browser, then copy its cookies and paste them "
-                   "below. Easiest: the Cookie-Editor extension, on an aliexpress.com page: Export → JSON. "
-                   "On a computer you can also copy the Cookie request header of any aliexpress.com "
-                   "request in DevTools → Network. cookies.txt files work too.",
-        "i_warn": "These cookies are your logged-in session: paste them only here. They are stored "
-                  "only in the add-on's browser profile; the pasted text is not kept.",
-        "i_field": "Cookies", "i_button": "Import login",
-        "i_ok": "Imported {n} cookies. A check-in runs now to confirm the login.",
-        "i_bad": "Import failed",
     },
     "pt": {
         "never_run": "Ainda não rodou", "running": "Fazendo check-in…", "collected": "Moedas coletadas",
@@ -183,18 +193,21 @@ TEXT = {
         "c_accepted": "Aceito", "c_minimum": "Abaixo do mínimo", "c_rejected": "Recusado",
         "c_unknown": "Incerto", "c_pending": "Não testado", "c_error": "Falha ao aplicar cupons",
         "c_terms": "R$ {discount} de desconto a partir de R$ {minimum}",
+        "import": "Importar login do computador",
+        "i_note": "Já está logado no AliExpress no Chrome do computador? Traga esse login para cá em "
+                  "vez de logar de novo no navegador de celular. Use a extensão da pasta extension/ do "
+                  "repositório, ou cole cookies exportados em JSON ou cookies.txt.",
+        "i_paste": "Cookies exportados", "i_apply": "Importar login",
+        "i_ok": "Login importado ({count} cookies) em {at}. Toque em Fazer check-in agora para testar.",
+        "i_error": "Falha ao importar",
+        "i_ext": "Código de configuração da extensão", "i_copy": "Copiar",
+        "i_code_note": "Cole este código na extensão. Se o endereço no começo não for o que seu computador "
+                       "usa para acessar o Home Assistant, troque (por exemplo, pelo IP dele).",
+        "i_port_off": "O envio direto está desligado. Para usar, defina uma porta para 8100/tcp na aba "
+                      "Configuração do add-on, em Rede, e reinicie o add-on.",
+        "i_new_token": "Gerar novo token",
         "help": "Faça login uma vez pelo botão do navegador. O Home Assistant dispara o check-in "
                 "diário; veja a aba Documentação do add-on.",
-        "i_title": "Fazer login no seu próprio navegador",
-        "i_steps": "Faça login no AliExpress no seu navegador, copie os cookies dele e cole abaixo. "
-                   "O mais fácil: a extensão Cookie-Editor, numa página do aliexpress.com: Export → JSON. "
-                   "No computador também dá para copiar o cabeçalho Cookie de qualquer requisição ao "
-                   "aliexpress.com em DevTools → Rede. Arquivos cookies.txt também funcionam.",
-        "i_warn": "Esses cookies são a sua sessão logada: cole-os só aqui. Eles ficam guardados apenas "
-                  "no perfil do navegador do add-on; o texto colado não é salvo.",
-        "i_field": "Cookies", "i_button": "Importar login",
-        "i_ok": "{n} cookies importados. Um check-in roda agora para confirmar o login.",
-        "i_bad": "Falha ao importar",
     },
 }
 TONE = {"collected": "ok", "running": "busy", "session_expired": "warn", "button_not_found": "warn",
@@ -816,12 +829,7 @@ async def stdin_listener():
                     obj = json.loads(obj)
                 except ValueError:
                     obj = {}
-            if isinstance(obj, dict) and obj.get("cookies"):
-                task = asyncio.create_task(stdin_import(obj["cookies"]))
-                tasks.add(task)
-                task.add_done_callback(tasks.discard)
-                print("stdin: cookies")
-            elif isinstance(obj, dict) and obj.get("coupons"):
+            if isinstance(obj, dict) and obj.get("coupons"):
                 codes = obj["coupons"]
                 codes = "\n".join(codes) if isinstance(codes, list) else str(codes)
                 ok = start_coupons(str(obj.get("url") or "").strip(), codes)
@@ -833,78 +841,106 @@ async def stdin_listener():
             print("stdin: tasks" if start_collect(tasks_only=True) else "stdin: a check-in is already running")
 
 
-def ingress(request):
-    return request.headers.get("X-Ingress-Path", "")
-
-
-async def import_cookies(cookies):
-    """Replace the profile's AliExpress cookies with the ones from the user's browser."""
-    async with async_playwright() as pw:
-        ctx = await launch(pw)
+def import_token(new=False):
+    """The token the extension sends; made on first use and kept in /data."""
+    if not new:
         try:
-            await ctx.clear_cookies(domain=re.compile("aliexpress", re.I))
-            await ctx.add_cookies(cookies)
-        finally:
-            await ctx.close()  # a clean shutdown writes the cookies to disk
+            with open(TOKEN_FILE) as f:
+                if token := f.read().strip():
+                    return token
+        except FileNotFoundError:
+            pass
+    token = secrets.token_urlsafe(24)
+    with open(os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(token)
+    return token
 
 
-async def import_login(cookies, source):
-    """Load parsed cookies into the profile, then start a check-in to confirm the login."""
+async def import_port():
+    """The host port mapped to IMPORT_PORT, or None when it is not mapped."""
+    try:
+        async with ClientSession() as s, s.get(
+            "http://supervisor/addons/self/info",
+            headers={"Authorization": f"Bearer {os.environ['SUPERVISOR_TOKEN']}"},
+        ) as r:
+            info = (await r.json())["data"]
+        return (info.get("network") or {}).get(f"{IMPORT_PORT}/tcp")
+    except Exception as e:
+        print("import_port:", e)
+        return None
+
+
+async def import_login(text):
+    """Replace the profile's AliExpress cookies; returns how many were added.
+
+    Raises login_import.ImportFailed for an unusable export and web.HTTPConflict
+    while a check-in or coupon run is going.
+    """
+    cookies = login_import.parse(text)
     if lock.locked() and login:
-        await stop_login()  # the noVNC browser holds the same profile
+        await stop_login()  # the login browser holds the profile; it is replaced anyway
+    if lock.locked():
+        raise web.HTTPConflict(text="A check-in is running, try again in a minute")
     async with lock:
-        await import_cookies(cookies)
-    await save_tasks("cookie_import", ok=True, msg="", n=len(cookies), source=source,
-                     fp=cookie_import.fingerprint(cookies), at=now().isoformat(timespec="seconds"))
-    print(f"Imported {len(cookies)} cookies from {source}")
-    return start_collect()
+        async with async_playwright() as pw:
+            ctx = await launch(pw)
+            try:
+                await login_import.apply(ctx, cookies)
+            finally:
+                await ctx.close()
+        await save_tasks("login_import", count=len(cookies), error="",
+                         checked_at=now().isoformat(timespec="seconds"))
+    print(f"login imported: {len(cookies)} cookies")
+    return len(cookies)
 
 
-async def import_failed(msg, source):
-    print(f"Cookie import from {source} failed: {msg}")
-    await save_tasks("cookie_import", ok=False, msg=msg, n=0, source=source, fp=None,
-                     at=now().isoformat(timespec="seconds"))
-
-
-async def login_import(request):
+async def panel_import(request):
     form = await request.post()
     try:
-        cookies = cookie_import.parse(form.get("cookies") or "")
-    except ValueError as e:
-        await import_failed(str(e), "panel")
-        if ingress(request):
-            raise web.HTTPFound(f"{ingress(request)}/")
-        raise web.HTTPBadRequest(text=str(e))
-    if lock.locked() and not login:
-        raise web.HTTPConflict(text="A check-in is running, try again in a minute")
+        await import_login(form.get("cookies") or "")
+    except login_import.ImportFailed as e:
+        await save_tasks("login_import", error=str(e))
+    except PlaywrightError as e:
+        await save_tasks("login_import", error=f"{type(e).__name__}: {e}"[:500])
+    raise web.HTTPFound(f"{ingress(request)}/")
+
+
+async def panel_token(request):
+    import_token(new=True)
+    raise web.HTTPFound(f"{ingress(request)}/")
+
+
+@web.middleware
+async def need_token(request, handler):
+    auth = request.headers.get("Authorization", "")
+    if not secrets.compare_digest(auth.encode(), f"Bearer {import_token()}".encode()):
+        return web.json_response({"error": "Wrong or missing token"}, status=401)
+    return await handler(request)
+
+
+async def ext_ping(request):
+    return web.json_response({"ok": True, "login_expires": login_expires()})
+
+
+async def ext_login(request):
+    if request.content_length and request.content_length > login_import.MAX_TEXT:
+        return web.json_response({"error": "The export is too large"}, status=413)
     try:
-        ok = await import_login(cookies, "panel")
-    except Exception as e:
+        count = await import_login(await request.text())
+    except login_import.ImportFailed as e:
+        await save_tasks("login_import", error=str(e))
+        return web.json_response({"error": str(e)}, status=400)
+    except web.HTTPConflict as e:
+        return web.json_response({"error": e.text}, status=409)
+    except PlaywrightError as e:
         msg = f"{type(e).__name__}: {e}"[:500]
-        await import_failed(msg, "panel")
-        if ingress(request):
-            raise web.HTTPFound(f"{ingress(request)}/")
-        raise web.HTTPInternalServerError(text=msg)
-    return await started(request, ok)
+        await save_tasks("login_import", error=msg)
+        return web.json_response({"error": msg}, status=500)
+    return web.json_response({"imported": count, "login_expires": login_expires()})
 
 
-async def stdin_import(data):
-    """Cookies sent by the browser extension through hassio.addon_stdin."""
-    text = data if isinstance(data, str) else json.dumps(data)
-    try:
-        cookies = cookie_import.parse(text)
-    except ValueError as e:
-        await import_failed(str(e), "extension")
-        return
-    last = load_status().get("cookie_import") or {}
-    if last.get("ok") and last.get("fp") == cookie_import.fingerprint(cookies):
-        print("stdin: cookies: this login is already imported")
-        return
-    try:
-        # Waits for a running check-in instead of refusing: nobody is there to retry.
-        await import_login(cookies, "extension")
-    except Exception as e:
-        await import_failed(f"{type(e).__name__}: {e}"[:500], "extension")
+def ingress(request):
+    return request.headers.get("X-Ingress-Path", "")
 
 
 async def login_start(request):
@@ -1061,23 +1097,32 @@ async def index(request):
     results = '<ul class="list coupons">' + "".join(rows) + "</ul>" if rows else ""
     coupon_card = (f'<section class="card tasks"><h2>{t["coupons"]}</h2>{head}'
                    f'{results}{form}</section>')
-    ci = st.get("cookie_import") or {}
-    ci_note = ""
-    if ci.get("ok"):
-        ci_note = f'<p class="note">{html.escape(t["i_ok"].format(n=ci.get("n", 0)))}</p>'
-    elif ci:
-        ci_note = f'<p class="note">{t["i_bad"]}: {html.escape(ci.get("msg") or "")}</p>'
-    import_card = ""
-    if idle or login:
-        # Opened by default when there is no login or the last import failed.
-        is_open = " open" if status == "session_expired" or (ci and not ci.get("ok")) else ""
-        import_card = (f'<details{is_open}><summary>{t["i_title"]}</summary>{ci_note}'
-                       f'<form class="coupon-form" method="post" action="{base}/login/import">'
-                       f'<p class="note">{t["i_steps"]}</p>'
-                       f'<label>{t["i_field"]}<textarea name="cookies" rows="6" required '
-                       f'autocomplete="off" spellcheck="false"></textarea></label>'
-                       f'<p class="note">{t["i_warn"]}</p>'
-                       f'<button class="btn primary">{t["i_button"]}</button></form></details>')
+    li = st.get("login_import") or {}
+    i_head = ""
+    if li.get("error"):
+        i_head = f'<p class="note warn-text">{t["i_error"]}: {html.escape(li["error"])}</p>'
+    elif li.get("count"):
+        i_head = f'<p class="note">{html.escape(t["i_ok"].format(count=li["count"], at=fmt_time(li.get("checked_at")) or ""))}</p>'
+    port = await import_port()
+    if port:
+        host = (request.headers.get("X-Forwarded-Host") or request.host or "homeassistant.local")
+        host = re.sub(r":\d+$", "", host.split(",")[0].strip())
+        code = html.escape(f"http://{host}:{port}/#{import_token()}")
+        ext = (f'<div class="code"><input id="setup-code" readonly value="{code}" onfocus="this.select()">'
+               f'<button type="button" class="btn mini" onclick="copyCode(this)">{t["i_copy"]}</button></div>'
+               f'<p class="note">{t["i_code_note"]}</p>'
+               + button("/login/token", t["i_new_token"], "mini"))
+    else:
+        ext = f'<p class="note">{t["i_port_off"]}</p>'
+    i_form = ""
+    if idle:
+        i_form = (f'<form class="coupon-form" method="post" action="{base}/login/import">'
+                  f'<label>{t["i_paste"]}<textarea name="cookies" rows="4" required '
+                  f'placeholder=\'[{{"name": "xman_t", …}}]\'></textarea></label>'
+                  f'<button class="btn primary">{t["i_apply"]}</button></form>')
+    import_card = (f'<details class="card tasks import"><summary>{t["import"]}</summary>'
+                   f'<p class="note">{t["i_note"]}</p>{i_head}{i_form}'
+                   f'<h3>{t["i_ext"]}</h3>{ext}</details>')
     with open(PANEL, encoding="utf-8") as f:
         template = string.Template(f.read())
     page = template.substitute(
@@ -1095,7 +1140,7 @@ async def index(request):
         login_expires=html.escape((fmt_time(login_expires()) or "")[:10] or t["unknown"]),
         extra=extra,
         actions=actions,
-        tasks=import_card + task_list + coupon_card,
+        tasks=task_list + coupon_card + import_card,
         shot=shot,
         help=t["help"],
     )
@@ -1122,6 +1167,14 @@ async def keepalive():
 
 async def on_startup(app):
     os.makedirs(PROFILE, exist_ok=True)
+    import_token()
+    # The extension's port: a separate app, so only these routes are reachable from the LAN.
+    ext = web.Application(middlewares=[need_token], client_max_size=login_import.MAX_TEXT + 1024)
+    ext.router.add_get("/ping", ext_ping)
+    ext.router.add_post("/api/login", ext_login)
+    app["ext"] = web.AppRunner(ext, access_log=None)
+    await app["ext"].setup()
+    await web.TCPSite(app["ext"], port=IMPORT_PORT).start()
     # Xvfb's stderr is only xkbcomp's warnings about keysyms it doesn't know; report a failed start instead.
     app["xvfb"] = subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", f"{W}x{H}x24", "-nolisten", "tcp"],
                                    stderr=subprocess.DEVNULL)
@@ -1137,11 +1190,12 @@ app.on_startup.append(on_startup)
 app.router.add_get("/", index)
 app.router.add_route("*", "/login/start", login_start)
 app.router.add_post("/login/stop", login_stop)
-app.router.add_post("/login/import", login_import)
 app.router.add_get("/websockify", websockify)
 app.router.add_post("/api/collect", api_collect)
 app.router.add_post("/api/tasks", api_tasks)
 app.router.add_post("/api/coupons", api_coupons)
+app.router.add_post("/login/import", panel_import)
+app.router.add_post("/login/token", panel_token)
 app.router.add_get("/last.png", last_png)
 app.router.add_get("/last_coupons.json", last_coupons)
 app.router.add_static("/novnc/", "/usr/share/novnc")

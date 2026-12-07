@@ -97,6 +97,15 @@ $refresh
     width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--line);
     background: var(--bg); color: var(--text); font: 14px/1.4 ui-monospace, Menlo, monospace;
   }
+  .import .note { margin-top: 12px; }
+  .code { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 8px; }
+  .code input {
+    min-width: 0; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font: 13px ui-monospace, Menlo, monospace;
+  }
+  .code .btn.mini { margin-top: 0; }
+  .import .btn.mini { margin-top: 10px; }
+  .warn-text { color: var(--warn); }
   .help { margin: 0; padding: 0 2px; color: var(--muted); font-size: 13px; }
 </style>
 </head>
@@ -121,5 +130,19 @@ $refresh
   $shot
   <p class="help">$help</p>
 </main>
+<script>
+  // The setup code for the Chrome extension: copy it, or leave it selected if the
+  // clipboard is not allowed in Home Assistant's frame.
+  async function copyCode(btn) {
+    const input = document.getElementById("setup-code");
+    input.select();
+    try {
+      await navigator.clipboard.writeText(input.value);
+    } catch {
+      document.execCommand("copy");
+    }
+    btn.textContent = "✓";
+  }
+</script>
 </body>
 </html>

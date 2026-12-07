@@ -10,3 +10,7 @@ configuration:
       Depois do check-in, faz também as tarefas de moedas que só pedem para abrir ou navegar
       numa página (cerca de 30 moedas a mais por dia). Tarefas com anúncios, jogos ou pedidos
       nunca são feitas. Cada execução leva 10-20 minutos a mais.
+network:
+  8100/tcp: >-
+    Porta para a extensão do Chrome que envia seu login do AliExpress a partir do computador.
+    Deixe vazio para desligar.

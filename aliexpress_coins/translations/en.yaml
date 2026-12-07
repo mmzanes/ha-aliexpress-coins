@@ -10,3 +10,7 @@ configuration:
       After the check-in, also do the coin tasks that only ask to open or browse a page
       (about 30 extra coins a day). Tasks with ads, games or orders are never done.
       Adds 10-20 minutes to each run.
+network:
+  8100/tcp: >-
+    Port for the Chrome extension that sends your AliExpress login from a computer.
+    Leave empty to turn it off.

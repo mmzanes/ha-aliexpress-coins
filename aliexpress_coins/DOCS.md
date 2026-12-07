@@ -25,61 +25,52 @@ reported in `sensor.aliexpress_coins`.
 3. Log in as you would on your phone, including any captcha or verification code.
 4. When the coins page appears, go back and tap **Close browser**.
 
-### Logging in with your own browser instead
-
-If the noVNC browser is awkward (small screen, captcha that won't pass), log in on
-your own browser and hand its cookies to the add-on:
-
-1. Log in to AliExpress in your normal browser.
-2. Copy its cookies, in any of these forms:
-   - the [Cookie-Editor](https://cookie-editor.com) extension on an aliexpress.com
-     page: **Export → JSON**;
-   - on a computer, DevTools → **Network**, select any aliexpress.com request and
-     copy the value of its `Cookie` request header;
-   - a `cookies.txt` file from a "Get cookies.txt" extension.
-3. In the panel, open **Log in with your own browser**, paste them and tap
-   **Import login**.
-
-The add-on replaces its AliExpress cookies with yours and runs a check-in right
-away to confirm the login. The import is refused if there is no `xman_t` cookie
-(the login ticket) in what you pasted. Cookies without an expiry date are kept for
-a year. Treat the pasted text like a password: it is your logged-in session. The
-add-on stores the cookies only in its browser profile and does not keep the text.
-
-Scripts can do the same with `POST /login/import` and a `cookies` form field.
-
-### Keeping the login in sync automatically (Chrome extension)
-
-The repository's `browser_extension` folder holds a small Chrome extension that does
-the import for you. Whenever you log in to AliExpress in that browser, it sends the
-login cookies to the add-on through Home Assistant's `hassio.addon_stdin` action. It
-also checks twice a day, and its toolbar button sends them right away. The add-on
-skips a login it has already imported, so nothing runs when nothing changed.
-
-1. Download the `browser_extension` folder, open `chrome://extensions`, turn on
-   **Developer mode** and choose **Load unpacked**.
-2. In the options page that opens, enter your Home Assistant URL, a long-lived
-   access token (your profile → **Security**) and the add-on's slug, then tap
-   **Save and sync now**. Chrome asks for permission to reach your Home Assistant.
-3. The panel then shows the import, and a check-in runs.
-
-The token has admin rights and stays in that browser profile: use the extension
-only in a profile you keep to yourself.
-
-Home Assistant can send cookies the same way:
-
-```yaml
-action: hassio.addon_stdin
-data:
-  addon: 1a2b3c4d_aliexpress_coins
-  input:
-    cookies: "<Cookie-Editor JSON list, Cookie header or cookies.txt text>"
-```
-
 The login browser closes by itself after 15 minutes. The session is stored in the
 add-on's `/data` folder, so it survives restarts and updates. AliExpress sessions
 last a long time, but they do expire: when that happens the sensor changes to
 `session_expired` and you log in again in the same way.
+
+### Importing the login from a computer
+
+If you are already logged in to AliExpress in Chrome on a computer, you can bring that
+login to the add-on instead of logging in again in the phone-sized browser. This copies
+the AliExpress cookies (the login) from Chrome into the add-on's browser profile and
+replaces the login that was there.
+
+**With the Chrome extension** (sends the login straight to the add-on):
+
+1. On the add-on's **Configuration** tab, under **Network**, set a port for `8100/tcp`
+   (for example `8100`) and restart the add-on.
+2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, tap **Load
+   unpacked** and pick the `extension` folder of this repository.
+3. Chrome opens the extension's tutorial. In the panel, open **Import login from a
+   computer** and tap **Copy** next to the **setup code** (the add-on's address and token
+   in one line, like `http://192.168.1.10:8100/#…`). If the address part is not how your
+   computer reaches Home Assistant, change it to Home Assistant's IP address.
+4. Open the extension, paste the code and tap **Connect**. Chrome asks for permission to
+   reach that address.
+5. Tap **Send login to Home Assistant**. The panel's **Login valid until** changes to the
+   imported login's date. Tap **Check in now** to test it.
+
+The extension shows whether this Chrome is logged in to AliExpress and whether it
+reaches the add-on. The **?** button opens the tutorial again; the gear changes or
+removes the connection.
+
+**Without the port:** in the extension tap **Copy login to paste in the panel** and paste the text in
+the panel's **Import login from a computer** box. The box also takes cookies exported as
+JSON by other cookie editors, or a Netscape `cookies.txt` file. Only AliExpress cookies
+are used; the rest of an export is ignored.
+
+The cookies are a full login to your AliExpress account, so treat them like a password:
+
+- Port 8100 only serves the login import, and every request needs the token. The
+  check-in and coupon routes stay inside Home Assistant.
+- Map the port only on your home network. Don't forward it on your router.
+- **Make a new token** in the panel if the token may have leaked; the old one stops
+  working at once.
+
+AliExpress may tie a session to the browser it was made in. If check-ins report
+`session_expired` right after an import, log in with the panel's browser instead.
 
 ## Running the check-in every day
 
@@ -334,4 +325,6 @@ The browser always uses the time zone set in Home Assistant.
   (`mtop.aliexpress.coin.channel.sign.execute` with `issuePrizeSuccess: true`) or
   the page shows today as checked in.
 - The add-on never stores your password. Only the browser profile (cookies) is
-  kept, in `/data/profile`.
+  kept, in `/data/profile`, plus the extension's token in `/data/import_token`.
+- **Login import** opens the profile with Playwright, deletes its AliExpress cookies
+  and adds the imported ones.

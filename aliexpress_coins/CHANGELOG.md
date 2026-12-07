@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0
+
+- New login import, replacing 0.7.0's. A Chrome extension (in the repository's
+  `extension/` folder) sends the AliExpress login from Chrome on a computer straight
+  to the add-on, or copies it for pasting in the panel's **Import login from a
+  computer** card. The card also takes JSON from cookie editors and Netscape
+  `cookies.txt` files, but no longer a DevTools Cookie header.
+- Direct sending uses a new port, `8100/tcp`, off by default. It only serves the
+  login import and needs a token; the panel shows address and token as one setup code
+  to paste in the extension, and **Make a new token** replaces it. The extension opens a
+  step-by-step tutorial when installed.
+- The `{"cookies": ...}` stdin input and the `browser_extension` folder are gone; use the
+  new `extension` folder.
+
 ## 0.7.0
 
 - Log in with your own browser: paste its AliExpress cookies (Cookie-Editor JSON, a

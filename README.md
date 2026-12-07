@@ -13,6 +13,8 @@ A Home Assistant add-on that does your daily AliExpress coins check-in.
 
 - Runs a real Chromium inside the add-on. You log in once through a panel in the
   Home Assistant sidebar.
+- Already logged in on a computer? The Chrome extension in [`extension/`](./extension)
+  sends that login to the add-on, so you skip the phone-sized login browser.
 - Home Assistant triggers the check-in from an automation with `hassio.addon_stdin`.
 - The result is reported in `sensor.aliexpress_coins`, so you can be notified when
   the login expires.

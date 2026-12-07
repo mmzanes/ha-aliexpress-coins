@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "AliExpress Coins login export",
+  "description": "Sends your AliExpress login from this browser to the AliExpress Coins add-on for Home Assistant.",
+  "version": "1.1.0",
+  "permissions": [
+    "cookies",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://*.aliexpress.com/*",
+    "https://*.aliexpress.us/*",
+    "https://*.aliexpress.ru/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "action": {
+    "default_title": "AliExpress Coins login export",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icon.png"
+    }
+  },
+  "icons": {
+    "128": "icon.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

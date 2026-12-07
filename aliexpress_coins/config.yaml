@@ -1,5 +1,5 @@
 name: AliExpress Coins
-version: "0.7.0"
+version: "0.8.0"
 slug: aliexpress_coins
 description: Daily AliExpress coins check-in from a real Chromium, with a login panel inside Home Assistant
 url: https://github.com/mmzanes/ha-aliexpress-coins
@@ -11,6 +11,9 @@ ingress: true
 panel_icon: mdi:hand-coin
 panel_title: AliExpress
 homeassistant_api: true
+hassio_api: true
+ports:
+  8100/tcp: null
 options:
   locale: en-US
   extra_tasks: false

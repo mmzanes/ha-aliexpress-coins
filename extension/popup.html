@@ -1,0 +1,85 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="popup">
+  <header class="bar">
+    <img src="icon.png" alt="">
+    <div class="grow">
+      <h1 data-t="title"></h1>
+      <p class="sub" data-t="subtitle"></p>
+    </div>
+    <button class="icon" id="go-help" data-title="help">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.3-2.7 4"/><circle cx="12" cy="17.4" r=".6" fill="currentColor"/></svg>
+    </button>
+    <button class="icon" id="go-settings" data-title="settings" hidden>
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </header>
+
+  <!-- First run: connect to the add-on with the panel's setup code -->
+  <section id="view-setup" hidden>
+    <h2 data-t="setup_title"></h2>
+    <ol class="steps">
+      <li><span data-h="setup_1"></span></li>
+      <li><span data-h="setup_2"></span></li>
+      <li><span data-h="setup_3"></span></li>
+    </ol>
+    <label class="field">
+      <span data-t="code_label"></span>
+      <input id="code" placeholder="http://192.168.1.10:8100/#…" autocomplete="off" spellcheck="false">
+    </label>
+    <button class="btn primary" id="connect" data-t="connect"></button>
+    <div class="msg" id="setup-msg" hidden></div>
+    <p class="hint"><span data-t="setup_no_code"></span> <a href="#" class="tutorial-link" data-t="open_tutorial"></a></p>
+  </section>
+
+  <!-- Ready: show both ends and send -->
+  <section id="view-main" hidden>
+    <div class="status">
+      <div class="row" id="ali-row">
+        <span class="dot"></span>
+        <div class="grow">
+          <div class="label" data-t="ali"></div>
+          <div class="value" id="ali-value"></div>
+        </div>
+        <a class="btn mini" id="ali-login" href="https://login.aliexpress.com/" target="_blank" data-t="ali_login" hidden></a>
+      </div>
+      <div class="row" id="ha-row">
+        <span class="dot"></span>
+        <div class="grow">
+          <div class="label" data-t="ha"></div>
+          <div class="value" id="ha-value"></div>
+        </div>
+      </div>
+    </div>
+    <button class="btn primary big" id="send" data-t="send"></button>
+    <div class="msg" id="main-msg" hidden></div>
+    <div class="alt">
+      <span data-t="copy_hint"></span>
+      <button class="link" id="copy" data-t="copy"></button>
+    </div>
+  </section>
+
+  <!-- Settings: see or replace the connection -->
+  <section id="view-settings" hidden>
+    <button class="link back" id="settings-back">← <span data-t="back"></span></button>
+    <h2 data-t="settings"></h2>
+    <div class="label" data-t="settings_current"></div>
+    <p class="value mono" id="current-addr"></p>
+    <p class="hint" data-t="settings_change"></p>
+    <label class="field">
+      <span data-t="code_label"></span>
+      <input id="new-code" placeholder="http://192.168.1.10:8100/#…" autocomplete="off" spellcheck="false">
+    </label>
+    <button class="btn primary" id="save" data-t="save"></button>
+    <div class="msg" id="settings-msg" hidden></div>
+    <button class="btn danger" id="disconnect" data-t="disconnect"></button>
+  </section>
+
+  <script src="i18n.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
