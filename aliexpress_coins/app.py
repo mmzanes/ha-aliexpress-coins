@@ -13,9 +13,6 @@ drives the same binary and profile through Playwright.
                       skipped game/order/app-only task (never an ad task)
   stdin "collect"     same as /api/collect, via the hassio.addon_stdin action
   stdin "tasks"       same as /api/tasks without force
-  POST /api/coupons   apply coupon codes to a product: url=<product link>,
-                      codes=<pasted text>; never places an order
-  stdin {"coupons": "<pasted text>", "url": "<product link>"}  same, from HA
   POST /login/import  replace the login with cookies pasted in the panel
   POST /login/token   make a new token for the extension
 
@@ -46,7 +43,6 @@ from aiohttp import ClientSession, WSMsgType, web
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
-import coupons
 import login_import
 
 DATA = "/data"
@@ -56,7 +52,6 @@ STATUS_FILE = f"{DATA}/status.json"
 RUN_FILE = f"{DATA}/last_run.json"
 SHOT_FILE = f"{DATA}/last.png"
 SEEN_FILE = f"{DATA}/seen_tasks.json"
-COUPON_RUN_FILE = f"{DATA}/last_coupons.json"
 TOKEN_FILE = f"{DATA}/import_token"
 IMPORT_PORT = 8100
 PANEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "panel.html")
@@ -138,18 +133,18 @@ TEXT = {
         "back": "Back to browser", "close": "Close browser",
         "login_open": "The login browser is open. It closes by itself after 15 minutes.",
         "screenshot": "Last screenshot",
-        "coupons": "Coupons", "c_url": "Product link", "c_codes": "Coupon codes (paste the whole list)",
-        "c_apply": "Apply coupons", "c_running": "Applying coupons…", "c_note":
-            "Adds the product to the cart, opens its order page and tries each code there, so accepted "
-            "codes are saved on your account. No order is placed.",
-        "c_accepted": "Accepted", "c_minimum": "Below minimum", "c_rejected": "Rejected",
-        "c_unknown": "Unclear", "c_pending": "Not tried", "c_error": "Coupon run failed",
-        "c_more": "{n} codes", "c_last": "Last run",
-        "c_terms": "R$ {discount} off from R$ {minimum}",
         "import": "Import login from a computer",
-        "i_note": "Already logged in to AliExpress in Chrome on your computer? Bring that login here "
-                  "instead of logging in again in the phone browser. Use the extension in the "
-                  "repository's extension/ folder, or paste cookies exported as JSON or cookies.txt.",
+        "i_note": "Logged in to AliExpress in Chrome on your computer? Send that login here with the "
+                  "Chrome extension instead of logging in again in the phone browser.",
+        "details": "Details", "see_shot": "See screenshot", "working": "Working…",
+        "auto_refresh": "this page updates by itself", "started_ago": "Started {t} ago",
+        "last_failed": "The last check-in failed",
+        "session_help": "AliExpress asked for a login. Log in again in the browser, or import the login "
+                        "from a computer.",
+        "import_open": "Import login",
+        "t_running": "Doing the coin tasks (10–20 minutes)", "t_failed_load": "The task list did not load",
+        "t_summary": "{done} of {total} done today",
+        "i_valid": "Login valid until {date}", "i_none": "Not logged in",
         "i_paste": "Exported cookies", "i_apply": "Import login",
         "i_ok": "Login imported ({count} cookies) on {at}. Tap Check in now to test it.",
         "i_error": "Import failed",
@@ -187,18 +182,19 @@ TEXT = {
         "back": "Voltar ao navegador", "close": "Fechar navegador",
         "login_open": "O navegador de login está aberto. Ele fecha sozinho após 15 minutos.",
         "screenshot": "Última captura de tela",
-        "coupons": "Cupons", "c_url": "Link do produto", "c_codes": "Códigos de cupom (cole a lista inteira)",
-        "c_apply": "Aplicar cupons", "c_running": "Aplicando cupons…", "c_note":
-            "Adiciona o produto ao carrinho, abre a página do pedido e testa cada código ali, para os "
-            "códigos aceitos ficarem salvos na conta. Nenhum pedido é feito.",
-        "c_accepted": "Aceito", "c_minimum": "Abaixo do mínimo", "c_rejected": "Recusado",
-        "c_unknown": "Incerto", "c_pending": "Não testado", "c_error": "Falha ao aplicar cupons",
-        "c_more": "{n} códigos", "c_last": "Última execução",
-        "c_terms": "R$ {discount} de desconto a partir de R$ {minimum}",
         "import": "Importar login do computador",
-        "i_note": "Já está logado no AliExpress no Chrome do computador? Traga esse login para cá em "
-                  "vez de logar de novo no navegador de celular. Use a extensão da pasta extension/ do "
-                  "repositório, ou cole cookies exportados em JSON ou cookies.txt.",
+        "i_note": "Está logado no AliExpress no Chrome do computador? Envie esse login para cá com a "
+                  "extensão do Chrome, em vez de logar de novo no navegador de celular.",
+        "details": "Detalhes", "see_shot": "Ver captura", "working": "Aguarde…",
+        "auto_refresh": "esta página se atualiza sozinha", "started_ago": "Começou há {t}",
+        "last_failed": "O último check-in falhou",
+        "session_help": "O AliExpress pediu login. Faça login de novo no navegador ou importe o login "
+                        "do computador.",
+        "import_open": "Importar login",
+        "t_running": "Fazendo as tarefas de moedas (10–20 minutos)",
+        "t_failed_load": "A lista de tarefas não carregou",
+        "t_summary": "{done} de {total} feitas hoje",
+        "i_valid": "Login válido até {date}", "i_none": "Sem login",
         "i_paste": "Cookies exportados", "i_apply": "Importar login",
         "i_ok": "Login importado ({count} cookies) em {at}. Toque em Fazer check-in agora para testar.",
         "i_error": "Falha ao importar",
@@ -287,15 +283,6 @@ async def push_state(st):
             new_tasks=tk.get("new", []),
             tasks_checked_at=tk.get("checked_at"),
         )
-    cp = st.get("coupons")
-    if cp:
-        attrs.update(
-            coupons_status=cp.get("status"),
-            coupons_accepted=[i["code"] for i in cp.get("items") or [] if i["state"] == "accepted"],
-            coupons_results={i["code"]: f'{i["state"]}: {i.get("msg") or ""}'.rstrip(": ")
-                             for i in cp.get("items") or []},
-            coupons_checked_at=cp.get("checked_at"),
-        )
     try:
         async with ClientSession() as s, s.post(
             f"http://supervisor/core/api/states/{SENSOR}",
@@ -334,12 +321,11 @@ def clear_profile_locks():
             os.remove(path)
 
 
-async def launch(pw, mobile=True):
+async def launch(pw):
     clear_profile_locks()
     # Phone emulation: desktop Chromium is redirected to coin-pc-index, which
-    # has no check-in ("earn coins on app" QR only). The coupon run is the other
-    # way round: the mobile product page hides "Buy now" behind an app banner.
-    dev = dict(pw.devices["Pixel 7"]) if mobile else {"viewport": {"width": 1280, "height": 900}}
+    # has no check-in ("earn coins on app" QR only).
+    dev = dict(pw.devices["Pixel 7"])
     dev.pop("default_browser_type", None)
     return await pw.chromium.launch_persistent_context(
         PROFILE,
@@ -724,82 +710,6 @@ def start_collect(tasks_only=False, force=frozenset()):
     return True
 
 
-async def apply_coupons(url, codes):
-    """Run coupons.run in the shared browser profile; results land in status["coupons"]."""
-    mtop = []
-
-    async def on_response(r):
-        if "acs.aliexpress.com/h5/mtop" not in r.url:
-            return
-        api = r.url.split("/h5/")[1].split("/")[0]
-        if "stay.time.report" in api:
-            return
-        try:
-            body = await r.text()
-        except Exception:
-            body = None
-        mtop.append({"api": api, "status": r.status, "body": body and body[:3000]})
-
-    async def progress(items):
-        await save_tasks("coupons", items=items)
-
-    async with async_playwright() as pw:
-        ctx = await launch(pw, mobile=False)
-        page = None
-        try:
-            page = ctx.pages[0] if ctx.pages else await ctx.new_page()
-            ctx.on("response", on_response)
-            return await coupons.run(ctx, page, url, codes, mtop, progress)
-        finally:
-            if page:
-                try:
-                    await page.screenshot(path=SHOT_FILE)
-                    text = (await page.inner_text("body"))[:5000]
-                except Exception as e:
-                    text = f"(page unreadable: {e})"
-                with open(COUPON_RUN_FILE, "w") as f:
-                    json.dump({"when": now().isoformat(), "url": page.url, "text": text, "mtop": mtop},
-                              f, ensure_ascii=False, indent=1)
-            await ctx.close()
-
-
-async def run_coupons(url, text):
-    if lock.locked() and login:
-        await stop_login()
-    async with lock:
-        codes = coupons.parse_codes(text)
-        await save_tasks("coupons", status="running", url=url, text=text, detail="",
-                         items=[{**c, "state": "pending", "msg": ""} for c in codes])
-        try:
-            status, detail, items = await apply_coupons(url, codes)
-        except Exception as e:
-            status, detail, items = "error", f"{type(e).__name__}: {e}"[:500], None
-        fields = {"status": status, "detail": detail, "checked_at": now().isoformat(timespec="seconds")}
-        if items is not None:
-            fields["items"] = items
-        await save_tasks("coupons", **fields)
-        if status == "session_expired":
-            await save_status("session_expired", detail)
-
-
-def start_coupons(url, text):
-    """Start a coupon run in the background; False if any run is going or the input is unusable."""
-    if (lock.locked() and not login) or not url.startswith("http") or not coupons.parse_codes(text):
-        return False
-    task = asyncio.create_task(run_coupons(url, text))
-    tasks.add(task)
-    task.add_done_callback(tasks.discard)
-    return True
-
-
-async def api_coupons(request):
-    form = await request.post()
-    url, text = (form.get("url") or "").strip(), form.get("codes") or ""
-    if not url.startswith("http") or not coupons.parse_codes(text):
-        raise web.HTTPBadRequest(text="Send url=<product link> and codes=<coupon codes>")
-    return await started(request, start_coupons(url, text))
-
-
 async def started(request, ok):
     # Returns at once (HA's shell_command is killed after 60 s); the result
     # lands in the sensor when the run finishes.
@@ -824,29 +734,7 @@ async def api_tasks(request):
 async def stdin_listener():
     # hassio.addon_stdin writes its input JSON-encoded, possibly without a newline.
     loop = asyncio.get_running_loop()
-    buf = b""
     while data := await loop.run_in_executor(None, os.read, 0, 65536):
-        # {"coupons": ..., "url": ...} arrives as one JSON object, possibly in several reads.
-        if buf or data.lstrip().startswith(b"{"):
-            buf += data
-            try:
-                obj = json.loads(buf)
-            except ValueError:
-                if len(buf) < 1 << 20:
-                    continue
-                obj = {}
-            buf = b""
-            if isinstance(obj, str):  # hassio.addon_stdin JSON-encodes a string input
-                try:
-                    obj = json.loads(obj)
-                except ValueError:
-                    obj = {}
-            if isinstance(obj, dict) and obj.get("coupons"):
-                codes = obj["coupons"]
-                codes = "\n".join(codes) if isinstance(codes, list) else str(codes)
-                ok = start_coupons(str(obj.get("url") or "").strip(), codes)
-                print("stdin: coupons" if ok else "stdin: coupons not started (busy, or bad url/codes)")
-            continue
         if b"collect" in data.lower():
             print("stdin: collect" if start_collect() else "stdin: a check-in is already running")
         elif b"tasks" in data.lower():
@@ -886,7 +774,7 @@ async def import_login(text):
     """Replace the profile's AliExpress cookies; returns how many were added.
 
     Raises login_import.ImportFailed for an unusable export and web.HTTPConflict
-    while a check-in or coupon run is going.
+    while a check-in is going.
     """
     cookies = login_import.parse(text)
     if lock.locked() and login:
@@ -1017,37 +905,91 @@ def fmt_time(iso):
         return None
 
 
+def ago(iso):
+    """How long ago an ISO time was, as "42 s" or "3 min"; "" if unknown."""
+    try:
+        secs = max(0, int((now() - datetime.datetime.fromisoformat(iso)).total_seconds()))
+    except (TypeError, ValueError):
+        return ""
+    return f"{secs} s" if secs < 90 else f"{round(secs / 60)} min"
+
+
+def split_error(text):
+    """An error's first clause for the headline, and the whole text if it says more."""
+    text = short_urls(text or "").strip()
+    head = re.split(r";\s|\s\(|:\s(?=[A-Z])", text, maxsplit=1)[0].strip().rstrip(".")
+    return head, (text if len(text) > len(head) + 2 else "")
+
+
 async def index(request):
     lang = "pt" if request.headers.get("Accept-Language", "").lower().startswith("pt") else "en"
     t = TEXT[lang]
     st = load_status()
     status = st.get("status", "never_run")
+    tone = TONE.get(status, "idle")
     tk = st.get("tasks") or {}
     tasks_running = tk.get("status") == "running"
-    cp = st.get("coupons") or {}
-    coupons_running = cp.get("status") == "running"
     base = ingress(request)
+    esc = html.escape
 
     def button(path, label, cls="", method="post", hidden=None):
         if method == "get":
             return f'<a class="btn {cls}" href="{base}{path}">{label}</a>'
-        fields = "".join(f'<input type="hidden" name="{k}" value="{html.escape(v)}">'
+        fields = "".join(f'<input type="hidden" name="{k}" value="{esc(v)}">'
                          for k, v in (hidden or {}).items())
         return (f'<form method="post" action="{base}{path}">{fields}'
                 f'<button class="btn {cls}">{label}</button></form>')
 
-    idle = not login and status != "running" and not tasks_running and not coupons_running
+    def alert(kind, title, detail="", actions=""):
+        """A coloured box: headline, the error's first clause, the rest folded, then buttons."""
+        head, more = split_error(detail)
+        if head.lower() == (title or "").lower():
+            head = ""  # the headline already says it
+        body = f'<b>{title}</b>' if title else ""
+        body += f'<span>{esc(head)}</span>' if head else ""
+        if more:
+            body += f'<details><summary>{t["details"]}</summary><code>{esc(more)}</code></details>'
+        if actions:
+            body += f'<div class="alert-actions">{actions}</div>'
+        return (f'<div class="alert {kind}" role="status"><div class="alert-icon">{ICONS[kind]}</div>'
+                f'<div class="alert-body">{body}</div></div>')
+
+    def progress(label, done=None, total=None):
+        """A bar: filled to done/total, or sweeping when the amount is unknown."""
+        if total:
+            pct = round(100 * done / total)
+            bar = f'<div class="bar"><span style="width:{pct}%"></span></div>'
+        else:
+            bar = '<div class="bar sweep"><span></span></div>'
+        return f'<div class="progress">{bar}<small>{label} · {t["auto_refresh"]}</small></div>'
+
+    idle = not login and status != "running" and not tasks_running
+    shot_link = (f'<a class="btn text" href="{base}/last.png" target="_blank" rel="noopener">{t["see_shot"]}</a>'
+                 if os.path.exists(SHOT_FILE) else "")
+
+    # ---- status card ----
+    detail = ""
+    if status == "running":
+        started = ago(st.get("checked_at"))
+        detail = progress(t["started_ago"].format(t=started) if started else t["running"])
+    elif status == "session_expired":
+        detail = alert("warn", "", t["session_help"])
+    elif tone in ("warn", "bad"):
+        detail = alert(tone, t["last_failed"], st.get("detail"), shot_link)
     if login:
         actions = (f'<p class="note">{t["login_open"]}</p>'
                    + button("/login/start", t["back"], "primary", "get") + button("/login/stop", t["close"]))
     elif not idle:
         actions = ""
     else:
-        actions = button("/api/collect", t["collect"], "primary") + button("/login/start", t["login"])
-    shot = ""
-    if os.path.exists(SHOT_FILE):
-        shot = (f'<details class="shot"><summary>{t["screenshot"]}</summary>'
-                f'<img src="{base}/last.png?{html.escape(str(st.get("checked_at")))}" alt=""></details>')
+        if status == "session_expired":  # logging in comes first
+            actions = (button("/login/start", t["login"], "primary", "get")
+                       + f'<a class="btn" href="#import" onclick="openImport()">{t["import_open"]}</a>'
+                       + button("/api/collect", t["collect"]))
+        else:
+            actions = button("/api/collect", t["collect"], "primary") + button("/login/start", t["login"], "", "get")
+
+    # ---- coin tasks ----
     extra, task_list = "", ""
     if EXTRA_TASKS:
         coins = tk.get("coins", 0) if tk.get("date") == now().date().isoformat() else 0
@@ -1056,144 +998,115 @@ async def index(request):
             extra += f" · {t['tasks_running']}"
         elif tk.get("status") == "error":
             extra += f" · {t['tasks_error']}"
-        extra = f"<div><dt>{t['extra']}</dt><dd>{html.escape(extra)}</dd></div>"
-        items = tk.get("items")
-        if items is not None:
-            # Not done first, then skipped, then done: what still earns coins on top.
-            order = {"failed": 0, "skipped": 1, "done": 2}
-            rows = []
-            for i in sorted(items, key=lambda i: order.get(i["state"], 0)):
-                why = i.get("why")
-                if i["state"] == "failed":
-                    note = reason_text(i.get("reason"), t)
-                else:
-                    note = t["r_ads"] if why == "ads" else f'{t["r_other"]} ({why})' if why else ""
-                force = (button("/api/tasks", t["force"], "mini", hidden={"force": i["id"]})
-                         if idle and i["state"] == "skipped" and why != "ads" else "")
-                note = " · ".join(filter(None, [t["s_" + i["state"]], note]))
-                rows.append(f'<li><span class="dot {i["state"]}" aria-hidden="true"></span>'
-                            f'<span class="title">{html.escape(i["title"])}'
-                            f'<small>{html.escape(note)}</small></span>{force}</li>')
-            body = f'<ul class="list">{"".join(rows)}</ul>' if rows else f'<p class="note">{t["no_tasks"]}</p>'
+        extra = f"<div><dt>{t['extra']}</dt><dd>{esc(extra)}</dd></div>"
+        items = tk.get("items") or []
+        order = {"failed": 0, "skipped": 1, "done": 2}  # what can still earn coins on top
+        rows = []
+        for i in sorted(items, key=lambda i: order.get(i["state"], 0)):
+            why = i.get("why")
+            if i["state"] == "failed":
+                note = reason_text(i.get("reason"), t)
+            else:
+                note = t["r_ads"] if why == "ads" else f'{t["r_other"]} ({why})' if why else ""
+            force = (button("/api/tasks", t["force"], "mini", hidden={"force": i["id"]})
+                     if idle and i["state"] == "skipped" and why != "ads" else "")
+            note = " · ".join(filter(None, [t["s_" + i["state"]], note]))
+            rows.append(f'<li><span class="dot {i["state"]}" aria-hidden="true"></span>'
+                        f'<span class="title">{esc(i["title"])}<small>{esc(note)}</small></span>{force}</li>')
+        retry = button("/api/tasks", t["retry"], "text") if idle else ""
+        by_hand = button("/login/start", t["by_hand"], "text", "get") if idle else ""
+        body = ""
+        if tasks_running:
+            body += progress(t["t_running"])
+        elif tk.get("status") == "error":
+            why = tk.get("detail") or ""
+            if why.lower() == TEXT["en"]["t_failed_load"].lower():
+                why = ""  # the add-on's own wording of the headline, in English
+            body += alert("warn", t["t_failed_load"] if not rows else t["tasks_error"].capitalize(), why, retry)
+            retry = ""
+        if rows:
+            done = sum(i["state"] == "done" for i in items)
+            body += (f'<p class="note">{t["t_summary"].format(done=done, total=len(items))}</p>'
+                     f'<ul class="list">{"".join(rows)}</ul>')
             if tk.get("new"):
-                body += f'<h3>{t["t_new"]}</h3><ul>{"".join(f"<li>{html.escape(n)}</li>" for n in tk["new"])}</ul>'
-        else:  # status saved by 0.4.0, before items existed
-            sections = [(t["t_new"], tk.get("new") or []), (t["t_done"], tk.get("done") or []),
-                        (t["t_failed"], tk.get("failed") or []),
-                        (t["t_skipped"], [f"{k} ({v})" for k, v in (tk.get("skipped") or {}).items()])]
-            body = "".join(f"<h3>{h}</h3><ul>{''.join(f'<li>{html.escape(i)}</li>' for i in items)}</ul>"
-                           for h, items in sections if items) or f'<p class="note">{t["no_tasks"]}</p>'
-        if tk.get("detail"):
-            alert = f'<p class="alert warn">{html.escape(tk["detail"])}</p>'
-            body = alert if not items else body + alert
-        if any(i.get("why") == "ads" and i["state"] != "done" for i in items or []):
-            body += f'<p class="note">{t["ads_note"]}</p>'
-        head_actions = ""
-        if idle:
-            head_actions = (button("/api/tasks", t["retry"], "text")
-                            + button("/login/start", t["by_hand"], "text", "get"))
-        foot = f'<div class="card-foot">{head_actions}</div>' if head_actions else ""
+                body += f'<h3>{t["t_new"]}</h3><ul>{"".join(f"<li>{esc(n)}</li>" for n in tk["new"])}</ul>'
+            if any(i.get("why") == "ads" and i["state"] != "done" for i in items):
+                body += f'<p class="note">{t["ads_note"]}</p>'
+        elif not body:
+            body = f'<p class="note">{t["no_tasks"]}</p>'
+        foot = f'<div class="card-foot">{retry}{by_hand}</div>' if retry or by_hand else ""
         task_list = f'<section class="card tasks"><h2>{t["tasks"]}</h2>{body}{foot}</section>'
-    def coupon_row(i):
-        terms = t["c_terms"].format(**i) if i.get("minimum") else ""
-        note = " · ".join(filter(None, [terms, i.get("msg")]))
-        return (f'<li><span class="chip c-{i["state"]}">{t["c_" + i["state"]]}</span>'
-                f'<span class="title"><code>{html.escape(i["code"])}</code>'
-                f'{f"<small>{html.escape(note)}</small>" if note else ""}</span></li>')
 
-    head = f'<p class="alert busy">{t["c_running"]}</p>' if coupons_running else ""
-    if cp.get("status") in ("error", "session_expired"):
-        head = f'<p class="alert bad"><b>{t["c_error"]}</b>{html.escape(short_urls(cp.get("detail") or ""))}</p>'
-    elif cp.get("detail") and not coupons_running:
-        head = f'<p class="note">{html.escape(short_urls(cp["detail"]))}</p>'
-    form = ""
-    if idle:
-        form = (f'<form class="coupon-form" method="post" action="{base}/api/coupons">'
-                f'<label>{t["c_url"]}<input type="url" name="url" required '
-                f'value="{html.escape(cp.get("url") or "")}" placeholder="https://pt.aliexpress.com/item/…"></label>'
-                f'<label>{t["c_codes"]}<textarea name="codes" rows="6" required>'
-                f'{html.escape(cp.get("text") or "")}</textarea></label>'
-                f'<p class="note">{t["c_note"]}</p>'
-                f'<button class="btn primary">{t["c_apply"]}</button></form>')
-    # Codes that saved something stay in view; the rest fold away once the list is long.
-    items = cp.get("items") or []
-    keep = [i for i in items if i["state"] in ("accepted", "minimum")] if len(items) > 4 else items
-    rest = [i for i in items if i not in keep]
-    results = ""
-    if keep:
-        results += '<ul class="list coupons">' + "".join(map(coupon_row, keep)) + "</ul>"
-    if rest:
-        counts = collections.Counter(i["state"] for i in rest)
-        summary = " · ".join(f'{n} {t["c_" + k].lower()}' for k, n in counts.most_common())
-        results += (f'<details class="fold"><summary>{t["c_more"].format(n=len(rest))}'
-                    f'<small>{html.escape(summary)}</small></summary>'
-                    f'<ul class="list coupons">{"".join(map(coupon_row, rest))}</ul></details>')
-    if results:
-        results = f'<h3>{t["c_last"]}</h3>{results}'
-    coupon_card = (f'<section class="card"><h2>{t["coupons"]}</h2>{head}'
-                   f'{form}{results}</section>')
+    # ---- login import (folded unless the login needs attention) ----
     li = st.get("login_import") or {}
+    expires = login_expires()
+    try:
+        soon = (datetime.datetime.fromisoformat(expires) - now()).days < 14
+    except (TypeError, ValueError):
+        soon = True
     i_head = ""
     if li.get("error"):
-        i_head = f'<p class="note warn-text">{t["i_error"]}: {html.escape(li["error"])}</p>'
+        i_head = alert("bad", t["i_error"], li["error"])
     elif li.get("count"):
-        i_head = f'<p class="note">{html.escape(t["i_ok"].format(count=li["count"], at=fmt_time(li.get("checked_at")) or ""))}</p>'
+        i_head = (f'<p class="ok-text">{esc(t["i_ok"].format(count=li["count"], at=fmt_time(li.get("checked_at")) or ""))}</p>')
     port = await import_port()
     if port:
-        host = (request.headers.get("X-Forwarded-Host") or request.host or "homeassistant.local")
+        host = request.headers.get("X-Forwarded-Host") or request.host or "homeassistant.local"
         host = re.sub(r":\d+$", "", host.split(",")[0].strip())
-        code = html.escape(f"http://{host}:{port}/#{import_token()}")
-        ext = (f'<div class="code"><input id="setup-code" readonly value="{code}" onfocus="this.select()">'
-               f'<button type="button" class="btn mini" onclick="copyCode(this)">{t["i_copy"]}</button></div>'
-               f'<p class="note">{t["i_code_note"]}</p>'
+        code = esc(f"http://{host}:{port}/#{import_token()}")
+        ext = (f'<div class="code"><input id="setup-code" readonly value="{code}" onfocus="this.select()" '
+               f'aria-label="{t["i_ext"]}"><button type="button" class="btn mini" onclick="copyCode(this)">'
+               f'{t["i_copy"]}</button></div><small class="hint">{t["i_code_note"]}</small>'
                + button("/login/token", t["i_new_token"], "mini"))
     else:
         ext = f'<p class="note">{t["i_port_off"]}</p>'
-    i_form = ""
+    paste = ""
     if idle:
-        i_form = (f'<form class="coupon-form" method="post" action="{base}/login/import">'
-                  f'<label>{t["i_paste"]}<textarea name="cookies" rows="4" required '
-                  f'placeholder=\'[{{"name": "xman_t", …}}]\'></textarea></label>'
-                  f'<button class="btn primary">{t["i_apply"]}</button></form>')
-    paste = f'<details class="paste"><summary>{t["i_paste_manual"]}</summary>{i_form}</details>' if i_form else ""
-    import_card = (f'<section class="card import"><h2>{t["import"]}</h2>'
+        paste = (f'<details class="paste"><summary>{t["i_paste_manual"]}</summary>'
+                 f'<form class="stack busy-on-submit" method="post" action="{base}/login/import">'
+                 f'<label>{t["i_paste"]}<textarea name="cookies" rows="4" required '
+                 f'placeholder=\'[{{"name": "xman_t", …}}]\'></textarea></label>'
+                 f'<button class="btn primary">{t["i_apply"]}</button></form></details>')
+    state_line = (t["i_valid"].format(date=(fmt_time(expires) or "")[:10]) if expires else t["i_none"])
+    is_open = " open" if soon or status == "session_expired" or li.get("error") else ""
+    import_card = (f'<details class="card import" id="import"{is_open}><summary><h2>{t["import"]}</h2>'
+                   f'<small>{esc(state_line)}</small></summary>'
                    f'<p class="note">{t["i_note"]}</p>{i_head}'
-                   f'<h3>{t["i_ext"]}</h3>{ext}{paste}</section>')
+                   f'<h3>{t["i_ext"]}</h3>{ext}{paste}</details>')
+
+    shot = ""
+    if os.path.exists(SHOT_FILE):
+        shot = (f'<details class="shot"><summary>{t["screenshot"]}</summary>'
+                f'<img src="{base}/last.png?{esc(str(st.get("checked_at")))}" alt="" loading="lazy"></details>')
     with open(PANEL, encoding="utf-8") as f:
         template = string.Template(f.read())
     page = template.substitute(
         lang="pt-BR" if lang == "pt" else "en",
         refresh=('<meta http-equiv="refresh" content="5">' if status == "running" else
-                 '<meta http-equiv="refresh" content="15">' if tasks_running or coupons_running else ""),
-        tone=TONE.get(status, "idle"),
-        status=html.escape(t.get(status, status)),
-        detail=html.escape(st.get("detail") or ""),
+                 '<meta http-equiv="refresh" content="10">' if tasks_running else ""),
+        tone=tone,
+        icon=ICONS[tone],
+        status=esc(t.get(status, status)),
+        detail=detail,
         last_success_label=t["last_success"],
-        last_success=html.escape(st.get("last_success") or t["never"]),
+        last_success=esc(st.get("last_success") or t["never"]),
         checked_at_label=t["checked_at"],
-        checked_at=html.escape(fmt_time(st.get("checked_at")) or t["never"]),
+        checked_at=esc(fmt_time(st.get("checked_at")) or t["never"]),
         login_expires_label=t["login_expires"],
-        login_expires=html.escape((fmt_time(login_expires()) or "")[:10] or t["unknown"]),
+        login_expires=esc((fmt_time(expires) or "")[:10] or t["unknown"]),
         extra=extra,
         actions=actions,
-        icon=ICONS[TONE.get(status, "idle")],
-        tasks=task_list + import_card,  # the short cards on the left, coupons (long) on the right
-        side=coupon_card,
+        tasks=task_list,
+        side=import_card,
         shot=shot,
         help=t["help"],
+        working=esc(t["working"]),
     )
     return web.Response(content_type="text/html", text=page)
 
 
 async def last_png(request):
     return web.FileResponse(SHOT_FILE)
-
-
-async def last_coupons(request):
-    """The last coupon run's final page text and AliExpress API answers, for debugging."""
-    if not os.path.exists(COUPON_RUN_FILE):
-        raise web.HTTPNotFound()
-    return web.FileResponse(COUPON_RUN_FILE)
 
 
 async def keepalive():
@@ -1231,10 +1144,8 @@ app.router.add_post("/login/stop", login_stop)
 app.router.add_get("/websockify", websockify)
 app.router.add_post("/api/collect", api_collect)
 app.router.add_post("/api/tasks", api_tasks)
-app.router.add_post("/api/coupons", api_coupons)
 app.router.add_post("/login/import", panel_import)
 app.router.add_post("/login/token", panel_token)
 app.router.add_get("/last.png", last_png)
-app.router.add_get("/last_coupons.json", last_coupons)
 app.router.add_static("/novnc/", "/usr/share/novnc")
 web.run_app(app, port=8099)

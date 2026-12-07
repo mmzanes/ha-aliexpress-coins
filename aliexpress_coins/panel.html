@@ -41,11 +41,35 @@ $refresh
   .note { margin: 0 0 8px; color: var(--muted); }
   .note:empty { display: none; }
   .warn-text { color: var(--warn); }
-  .alert { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; color: var(--c); background: var(--cbg); }
-  .alert b { display: block; font-weight: 500; }
-  .fold { margin-top: 4px; }
-  .fold summary { cursor: pointer; padding: 10px 0; border-top: 1px solid var(--line); color: var(--link); font-weight: 500; }
-  .fold summary small { margin-left: 8px; color: var(--muted); font-weight: 400; }
+  .ok-text { margin: 0 0 8px; color: var(--ok); }
+
+  /* Alerts: icon, headline, the error's first clause, the rest folded, then buttons. */
+  .alert {
+    display: flex; gap: 12px; margin: 0 0 12px; padding: 12px 14px; border-radius: 10px;
+    background: var(--cbg); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent);
+  }
+  .alert-icon { color: var(--c); flex: none; padding-top: 1px; }
+  .alert-icon svg { width: 20px; height: 20px; display: block; }
+  .alert-body { min-width: 0; flex: 1; display: grid; gap: 2px; }
+  .alert-body b { font-weight: 500; color: var(--c); }
+  .alert-body > span { color: var(--text); }
+  .alert details { margin-top: 4px; }
+  .alert summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .alert code {
+    display: block; margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: var(--field);
+    color: var(--muted); font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap;
+  }
+  .alert-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px -10px -6px; }
+
+  /* Progress: a filled bar when the amount is known, a sweeping one when not. */
+  .progress { display: grid; gap: 6px; margin: 0 0 12px; }
+  .progress small { color: var(--muted); font-size: 12px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--busy-bg); overflow: hidden; position: relative; }
+  .bar span { display: block; height: 100%; border-radius: 3px; background: var(--busy); transition: width .4s; }
+  .bar.sweep span { width: 35%; position: absolute; animation: sweep 1.4s ease-in-out infinite; }
+  @keyframes sweep { from { left: -35%; } to { left: 100%; } }
+  @media (prefers-reduced-motion: reduce) { .bar.sweep span { animation: none; width: 100%; opacity: .5; } }
+
 
   /* Status: icon and text, the numbers, then the actions; wraps on a phone. */
   .hero { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px; padding: 20px 24px; }
@@ -58,8 +82,8 @@ $refresh
   .busy .icon svg { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .state-text { font-size: 20px; font-weight: 500; }
-  .detail { margin: 2px 0 0; color: var(--muted); overflow-wrap: anywhere; }
-  .detail:empty { display: none; }
+  .hero-detail { flex-basis: 100%; }
+  .hero-detail:empty { display: none; }
   .ok { --c: var(--ok); --cbg: var(--ok-bg); }
   .busy { --c: var(--busy); --cbg: var(--busy-bg); }
   .warn { --c: var(--warn); --cbg: var(--warn-bg); }
@@ -90,7 +114,7 @@ $refresh
   .btn.text { width: auto; min-height: 36px; padding: 0 10px; border: 0; background: none; }
   .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-  /* Tasks on the left, coupons and login on the right; one column on a phone. */
+  /* Tasks on the left, login import on the right; one column on a phone. */
   .cols { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
   .cols > .main { flex: 999 1 520px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .cols > .main:empty { display: none; }
@@ -110,32 +134,42 @@ $refresh
   .dot.done { background: var(--ok); }
   .dot.failed { background: var(--warn); }
   .tasks ul:not(.list) { margin: 0; padding-left: 20px; }
-  .tasks .note { margin-top: 12px; }
+  .tasks .note { margin: 0 0 8px; }
 
-  .chip {
-    padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap;
-    color: var(--c); background: var(--cbg); flex: none;
-  }
-  .chip.c-accepted { --c: var(--ok); --cbg: var(--ok-bg); }
-  .chip.c-minimum { --c: var(--warn); --cbg: var(--warn-bg); }
-  .chip.c-rejected { --c: var(--bad); --cbg: var(--bad-bg); }
-  .chip.c-unknown, .chip.c-pending { --c: var(--idle); --cbg: var(--idle-bg); }
-  .list.coupons { margin-bottom: 0; }
   .card h3:first-of-type { margin-top: 18px; }
-  .title code { font: 500 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-  .coupon-form { display: grid; gap: 10px; margin-top: 8px; }
-  .coupon-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
-  .coupon-form input, .coupon-form textarea, .code input {
+  .stack { display: grid; gap: 10px; margin-top: 8px; }
+  .stack label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .hint { display: block; color: var(--muted); font-size: 12px; }
+  .stack input, .stack textarea, .code input {
     width: 100%; min-width: 0; padding: 10px; border-radius: 6px; border: 1px solid var(--field-line);
     background: var(--field); color: var(--text); font-family: inherit; font-size: 14px; line-height: 1.4;
   }
-  .coupon-form textarea, .code input { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+  .stack textarea, .code input { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
   .code { display: flex; gap: 8px; margin-bottom: 8px; }
   .code .btn.mini { min-height: 40px; border-radius: 8px; }
-  .import h3 { margin-top: 6px; }
+  details.import > summary {
+    cursor: pointer; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px; align-items: center;
+  }
+  details.import > summary::-webkit-details-marker { display: none; }
+  details.import > summary::after {
+    content: "›"; grid-column: 2; grid-row: 1 / 3; color: var(--muted); font-size: 22px; transition: transform .2s;
+  }
+  details.import[open] > summary::after { transform: rotate(90deg); }
+  details.import > summary h2 { margin: 0; }
+  details.import > summary small { color: var(--muted); }
+  details.import[open] > summary { margin-bottom: 8px; }
+  .import .code + .hint + form { margin-top: 8px; }
   .paste { margin-top: 8px; }
   .paste summary { cursor: pointer; color: var(--link); font-weight: 500; }
+
+  /* A button whose form was sent: spinner and a busy label until the page reloads. */
+  .btn[disabled] { opacity: .75; cursor: progress; }
+  .spin {
+    width: 14px; height: 14px; margin-right: 8px; border-radius: 50%; display: inline-block;
+    border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite;
+  }
 
   details.shot { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 12px 20px; }
   details.shot summary { cursor: pointer; font-weight: 500; }
@@ -148,10 +182,7 @@ $refresh
   <section class="card hero $tone">
     <div class="state">
       <div class="icon">$icon</div>
-      <div>
-        <div class="state-text">$status</div>
-        <p class="detail">$detail</p>
-      </div>
+      <div class="state-text">$status</div>
     </div>
     <dl>
       <div><dt>$last_success_label</dt><dd>$last_success</dd></div>
@@ -159,6 +190,7 @@ $refresh
       <div><dt>$login_expires_label</dt><dd>$login_expires</dd></div>
       $extra
     </dl>
+    <div class="hero-detail">$detail</div>
     <div class="actions">$actions</div>
   </section>
   <div class="cols">
@@ -169,6 +201,18 @@ $refresh
   <p class="help">$help</p>
 </main>
 <script>
+  // Sent forms show that they are working: the page reloads when the add-on answers.
+  document.addEventListener("submit", (e) => {
+    const btn = e.target.querySelector("button:not([type=button])");
+    if (!btn) return;
+    setTimeout(() => {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spin" aria-hidden="true"></span>$working';
+    });
+  });
+  function openImport() {
+    document.getElementById("import").open = true;
+  }
   // The setup code for the Chrome extension: copy it, or leave it selected if the
   // clipboard is not allowed in Home Assistant's frame.
   async function copyCode(btn) {

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0
+
+- **Coupons are gone**: the panel's Coupons card, `POST /api/coupons`, the
+  `{"coupons": ..., "url": ...}` stdin input, `/last_coupons.json` and the sensor's
+  `coupons_*` attributes. The add-on is back to the check-in, the coin tasks and the
+  login.
+- Progress you can see: a sweeping bar under the status while a check-in runs (with
+  how long ago it started) and one on the coin tasks while they run. A sent form's
+  button shows a spinner until the page answers.
+- Errors as one clear box: an icon, a headline, the first part of the reason, the
+  rest under **Details**, and the button that helps (**Retry extra tasks**, **See
+  screenshot**).
+- Login needed: the status card says what to do, and **Open browser to log in** and
+  **Import login** come before **Check in now**.
+- Tidier: the check-in's technical detail ("Clicked 'Coletar'") shows only when
+  something went wrong; the login import card stays folded while the login is valid
+  for more than 14 days; shorter notes; a "1 of 2 done today" line on the tasks.
+
 ## 0.8.2
 
 - Panel: a long error no longer pushes the coupons card off the screen; links in
