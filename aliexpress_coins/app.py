@@ -157,7 +157,7 @@ TEXT = {
                        "reaches Home Assistant, change it (for example to its IP address).",
         "i_port_off": "Direct sending is off. To use it, set a port for 8100/tcp on the add-on's "
                       "Configuration tab, under Network, and restart the add-on.",
-        "i_new_token": "Make a new token",
+        "i_new_token": "Make a new token", "i_paste_manual": "Paste cookies by hand",
         "help": "Log in once with the browser button. Home Assistant then triggers the daily "
                 "check-in; see the add-on's Documentation tab.",
     },
@@ -205,10 +205,20 @@ TEXT = {
                        "usa para acessar o Home Assistant, troque (por exemplo, pelo IP dele).",
         "i_port_off": "O envio direto está desligado. Para usar, defina uma porta para 8100/tcp na aba "
                       "Configuração do add-on, em Rede, e reinicie o add-on.",
-        "i_new_token": "Gerar novo token",
+        "i_new_token": "Gerar novo token", "i_paste_manual": "Colar cookies manualmente",
         "help": "Faça login uma vez pelo botão do navegador. O Home Assistant dispara o check-in "
                 "diário; veja a aba Documentação do add-on.",
     },
+}
+# Status icon per tone, drawn in the hero's round badge.
+_SVG = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" '
+        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{}</svg>')
+ICONS = {
+    "ok": _SVG.format('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+    "busy": _SVG.format('<path d="M12 3a9 9 0 1 0 9 9"/>'),
+    "warn": _SVG.format('<path d="M12 7v6M12 17v.1"/>'),
+    "bad": _SVG.format('<path d="M7 7l10 10M17 7L7 17"/>'),
+    "idle": _SVG.format('<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/>'),
 }
 TONE = {"collected": "ok", "running": "busy", "session_expired": "warn", "button_not_found": "warn",
         "error": "bad", "never_run": "idle"}
@@ -1029,7 +1039,7 @@ async def index(request):
         actions = button("/api/collect", t["collect"], "primary") + button("/login/start", t["login"])
     shot = ""
     if os.path.exists(SHOT_FILE):
-        shot = (f'<details><summary>{t["screenshot"]}</summary>'
+        shot = (f'<details class="shot"><summary>{t["screenshot"]}</summary>'
                 f'<img src="{base}/last.png?{html.escape(str(st.get("checked_at")))}" alt=""></details>')
     extra, task_list = "", ""
     if EXTRA_TASKS:
@@ -1053,9 +1063,10 @@ async def index(request):
                     note = t["r_ads"] if why == "ads" else f'{t["r_other"]} ({why})' if why else ""
                 force = (button("/api/tasks", t["force"], "mini", hidden={"force": i["id"]})
                          if idle and i["state"] == "skipped" and why != "ads" else "")
-                rows.append(f'<li><span class="chip {i["state"]}">{t["s_" + i["state"]]}</span>'
+                note = " · ".join(filter(None, [t["s_" + i["state"]], note]))
+                rows.append(f'<li><span class="dot {i["state"]}" aria-hidden="true"></span>'
                             f'<span class="title">{html.escape(i["title"])}'
-                            f'{f"<small>{html.escape(note)}</small>" if note else ""}</span>{force}</li>')
+                            f'<small>{html.escape(note)}</small></span>{force}</li>')
             body = f'<ul class="list">{"".join(rows)}</ul>' if rows else f'<p class="note">{t["no_tasks"]}</p>'
             if tk.get("new"):
                 body += f'<h3>{t["t_new"]}</h3><ul>{"".join(f"<li>{html.escape(n)}</li>" for n in tk["new"])}</ul>'
@@ -1069,10 +1080,12 @@ async def index(request):
             body += f'<p class="note">{html.escape(tk["detail"])}</p>'
         if any(i.get("why") == "ads" and i["state"] != "done" for i in items or []):
             body += f'<p class="note">{t["ads_note"]}</p>'
+        head_actions = ""
         if idle:
-            body += (f'<div class="actions">{button("/api/tasks", t["retry"], "primary")}'
-                     f'{button("/login/start", t["by_hand"], "", "get")}</div>')
-        task_list = f'<section class="card tasks"><h2>{t["tasks"]}</h2>{body}</section>'
+            head_actions = (button("/api/tasks", t["retry"], "text")
+                            + button("/login/start", t["by_hand"], "text", "get"))
+        foot = f'<div class="card-foot">{head_actions}</div>' if head_actions else ""
+        task_list = f'<section class="card tasks"><h2>{t["tasks"]}</h2>{body}{foot}</section>'
     rows = []
     for i in cp.get("items") or []:
         terms = t["c_terms"].format(**i) if i.get("minimum") else ""
@@ -1095,7 +1108,7 @@ async def index(request):
                 f'<p class="note">{t["c_note"]}</p>'
                 f'<button class="btn primary">{t["c_apply"]}</button></form>')
     results = '<ul class="list coupons">' + "".join(rows) + "</ul>" if rows else ""
-    coupon_card = (f'<section class="card tasks"><h2>{t["coupons"]}</h2>{head}'
+    coupon_card = (f'<section class="card"><h2>{t["coupons"]}</h2>{head}'
                    f'{results}{form}</section>')
     li = st.get("login_import") or {}
     i_head = ""
@@ -1120,9 +1133,10 @@ async def index(request):
                   f'<label>{t["i_paste"]}<textarea name="cookies" rows="4" required '
                   f'placeholder=\'[{{"name": "xman_t", …}}]\'></textarea></label>'
                   f'<button class="btn primary">{t["i_apply"]}</button></form>')
-    import_card = (f'<details class="card tasks import"><summary>{t["import"]}</summary>'
-                   f'<p class="note">{t["i_note"]}</p>{i_head}{i_form}'
-                   f'<h3>{t["i_ext"]}</h3>{ext}</details>')
+    paste = f'<details class="paste"><summary>{t["i_paste_manual"]}</summary>{i_form}</details>' if i_form else ""
+    import_card = (f'<section class="card import"><h2>{t["import"]}</h2>'
+                   f'<p class="note">{t["i_note"]}</p>{i_head}'
+                   f'<h3>{t["i_ext"]}</h3>{ext}{paste}</section>')
     with open(PANEL, encoding="utf-8") as f:
         template = string.Template(f.read())
     page = template.substitute(
@@ -1140,7 +1154,9 @@ async def index(request):
         login_expires=html.escape((fmt_time(login_expires()) or "")[:10] or t["unknown"]),
         extra=extra,
         actions=actions,
-        tasks=task_list + coupon_card + import_card,
+        icon=ICONS[TONE.get(status, "idle")],
+        tasks=task_list,
+        side=coupon_card + import_card,
         shot=shot,
         help=t["help"],
     )

@@ -21,6 +21,7 @@
 
   <!-- First run: connect to the add-on with the panel's setup code -->
   <section id="view-setup" hidden>
+    <div class="panel">
     <h2 data-t="setup_title"></h2>
     <ol class="steps">
       <li><span data-h="setup_1"></span></li>
@@ -32,6 +33,7 @@
       <input id="code" placeholder="http://192.168.1.10:8100/#…" autocomplete="off" spellcheck="false">
     </label>
     <button class="btn primary" id="connect" data-t="connect"></button>
+    </div>
     <div class="msg" id="setup-msg" hidden></div>
     <p class="hint"><span data-t="setup_no_code"></span> <a href="#" class="tutorial-link" data-t="open_tutorial"></a></p>
   </section>
@@ -40,7 +42,7 @@
   <section id="view-main" hidden>
     <div class="status">
       <div class="row" id="ali-row">
-        <span class="dot"></span>
+        <span class="dot"><svg class="i-ok" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><svg class="i-bad" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg><svg class="i-busy" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></svg></span>
         <div class="grow">
           <div class="label" data-t="ali"></div>
           <div class="value" id="ali-value"></div>
@@ -48,7 +50,7 @@
         <a class="btn mini" id="ali-login" href="https://login.aliexpress.com/" target="_blank" data-t="ali_login" hidden></a>
       </div>
       <div class="row" id="ha-row">
-        <span class="dot"></span>
+        <span class="dot"><svg class="i-ok" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><svg class="i-bad" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg><svg class="i-busy" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></svg></span>
         <div class="grow">
           <div class="label" data-t="ha"></div>
           <div class="value" id="ha-value"></div>
@@ -66,6 +68,7 @@
   <!-- Settings: see or replace the connection -->
   <section id="view-settings" hidden>
     <button class="link back" id="settings-back">← <span data-t="back"></span></button>
+    <div class="panel">
     <h2 data-t="settings"></h2>
     <div class="label" data-t="settings_current"></div>
     <p class="value mono" id="current-addr"></p>
@@ -76,6 +79,7 @@
     </label>
     <button class="btn primary" id="save" data-t="save"></button>
     <div class="msg" id="settings-msg" hidden></div>
+    </div>
     <button class="btn danger" id="disconnect" data-t="disconnect"></button>
   </section>
 

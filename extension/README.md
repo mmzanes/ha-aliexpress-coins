@@ -14,7 +14,7 @@ so you don't have to log in again in the add-on's phone-sized browser.
 
 ## Use
 
-Log in to AliExpress in Chrome, open the extension and tap **Send login to Home Assistant**.
+Log in to AliExpress in Chrome, open the extension and tap **Send login**.
 Without the add-on's port, tap **Copy login to paste in the panel** and paste the text there.
 
 ## What it can see

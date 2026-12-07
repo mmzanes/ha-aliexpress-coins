@@ -6,127 +6,158 @@
 $refresh
 <title>AliExpress Coins</title>
 <style>
+  /* Home Assistant look: Roboto, white cards on a light grey ground, blue primary. */
   :root {
-    --bg: #f5f5f4; --card: #ffffff; --text: #1c1917; --muted: #78716c; --line: #e7e5e4;
-    --accent: #e8590c; --accent-text: #ffffff;
-    --ok: #2b8a3e; --ok-bg: #ebfbee; --busy: #1971c2; --busy-bg: #e7f5ff;
-    --warn: #b35900; --warn-bg: #fff4e6; --bad: #c92a2a; --bad-bg: #fff5f5;
-    --idle: #57534e; --idle-bg: #f5f5f4;
+    --bg: #f2f4f7; --card: #ffffff; --text: #1f2328; --muted: #5f6b76; --line: #e3e7eb;
+    --field: #f7f9fa; --field-line: #c5ccd3; --shadow: 0 1px 3px rgba(0,0,0,.12);
+    --primary: #0277bd; --primary-text: #ffffff; --link: #0277bd;
+    --ok: #1e7e34; --ok-bg: #e6f4ea; --busy: #0277bd; --busy-bg: #e1f0fa;
+    --warn: #b35900; --warn-bg: #fff1e0; --bad: #c62828; --bad-bg: #fdecea;
+    --idle: #5f6b76; --idle-bg: #eceff2; --skip: #8a939b;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #111111; --card: #1c1c1c; --text: #f5f5f4; --muted: #a8a29e; --line: #2e2e2e;
-      --accent: #ff7a2f; --accent-text: #1c1917;
-      --ok: #69db7c; --ok-bg: #12301a; --busy: #74c0fc; --busy-bg: #0f2a40;
-      --warn: #ffc078; --warn-bg: #3a2610; --bad: #ff8787; --bad-bg: #3b1515;
-      --idle: #d6d3d1; --idle-bg: #262626;
+      --bg: #111111; --card: #1c1c1c; --text: #e1e1e1; --muted: #9aa3ab; --line: #2c2c2c;
+      --field: #141414; --field-line: #3a3a3a; --shadow: none;
+      --primary: #03a9f4; --primary-text: #0b1a24; --link: #4fc3f7;
+      --ok: #81c995; --ok-bg: #16301e; --busy: #4fc3f7; --busy-bg: #0f2a3a;
+      --warn: #ffb74d; --warn-bg: #3a2610; --bad: #ef9a9a; --bad-bg: #3b1515;
+      --idle: #b0b8bf; --idle-bg: #262626; --skip: #7d868e;
     }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; padding: 16px; background: var(--bg); color: var(--text);
-    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   }
-  main { max-width: 480px; margin: 0 auto; display: grid; gap: 12px; }
-  header { display: flex; align-items: center; gap: 10px; padding: 4px 2px; }
-  header svg { width: 28px; height: 28px; color: var(--accent); flex: none; }
-  h1 { font-size: 20px; margin: 0; font-weight: 600; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
-  .badge {
-    display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
-    font-weight: 600; color: var(--c); background: var(--cbg);
+  a { color: var(--link); }
+  main { max-width: 1160px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+  @media (min-width: 720px) { main { padding: 24px; } }
+
+  .card { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 16px 20px; }
+  @media (prefers-color-scheme: dark) { .card { border: 1px solid var(--line); } }
+  h2 { font-size: 16px; font-weight: 500; margin: 0 0 8px; }
+  h3 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 14px 0 6px; }
+  .note { margin: 0 0 8px; color: var(--muted); }
+  .note:empty { display: none; }
+  .warn-text { color: var(--warn); }
+
+  /* Status: icon and text, the numbers, then the actions; wraps on a phone. */
+  .hero { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px; padding: 20px 24px; }
+  .state { display: flex; align-items: center; gap: 14px; flex: 1 1 260px; min-width: 0; }
+  .icon {
+    width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    color: var(--c); background: var(--cbg);
   }
-  .badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .icon svg { width: 28px; height: 28px; }
+  .busy .icon svg { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .state-text { font-size: 20px; font-weight: 500; }
+  .detail { margin: 2px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+  .detail:empty { display: none; }
   .ok { --c: var(--ok); --cbg: var(--ok-bg); }
   .busy { --c: var(--busy); --cbg: var(--busy-bg); }
-  .busy::before { animation: pulse 1s ease-in-out infinite alternate; }
   .warn { --c: var(--warn); --cbg: var(--warn-bg); }
   .bad { --c: var(--bad); --cbg: var(--bad-bg); }
   .idle { --c: var(--idle); --cbg: var(--idle-bg); }
-  @keyframes pulse { to { opacity: .25; } }
-  .detail { margin: 10px 0 0; color: var(--muted); overflow-wrap: anywhere; }
-  .detail:empty { display: none; }
-  dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 16px 0 0; }
-  dt { color: var(--muted); font-size: 13px; }
-  dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .actions { display: grid; gap: 8px; }
+  dl { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0; }
+  dt { color: var(--muted); font-size: 12px; }
+  dd { margin: 2px 0 0; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .actions:empty { display: none; }
+  .actions .note { flex-basis: 100%; margin: 0; }
+  @media (max-width: 719px) { .hero dl, .hero .actions { flex-basis: 100%; } .hero .actions > * { flex: 1 1 100%; } .hero .actions .btn { width: 100%; } }
+
+  /* Buttons: filled primary, outlined, small pill and text-only. */
   form { margin: 0; }
   .btn {
-    display: block; width: 100%; padding: 12px; border-radius: 10px; font: inherit; font-weight: 600;
-    text-align: center; text-decoration: none; cursor: pointer;
-    background: var(--card); color: var(--text); border: 1px solid var(--line);
+    display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px;
+    border-radius: 8px; font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1; letter-spacing: .4px;
+    text-transform: uppercase; text-decoration: none; cursor: pointer; width: 100%;
+    background: var(--card); color: var(--link); border: 1px solid var(--field-line);
   }
-  .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
-  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .note { margin: 0 0 4px; color: var(--muted); }
-  details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
-  summary { cursor: pointer; font-weight: 600; }
-  details img { display: block; max-width: 100%; margin: 12px auto 0; border-radius: 8px; border: 1px solid var(--line); }
-  .tasks h2 { font-size: 16px; margin: 0 0 8px; }
-  .tasks h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 4px; }
-  .tasks ul { margin: 0; padding-left: 20px; }
-  .tasks li { margin: 2px 0; overflow-wrap: anywhere; }
-  .tasks .note { margin-top: 12px; }
-  .tasks .actions { margin-top: 14px; }
-  .tasks .list { list-style: none; padding: 0; }
-  .tasks .list li {
-    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
-    padding: 10px 0; margin: 0; border-top: 1px solid var(--line);
+  .actions .btn { width: auto; }
+  .btn.primary { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+  .btn.mini {
+    width: auto; min-height: 32px; padding: 0 12px; border-radius: 16px; font-size: 13px;
+    text-transform: none; letter-spacing: 0; white-space: nowrap;
   }
-  .tasks .list li:first-child { border-top: 0; }
+  .btn.text { width: auto; min-height: 36px; padding: 0 10px; border: 0; background: none; }
+  .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  /* Tasks on the left, coupons and login on the right; one column on a phone. */
+  .cols { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .cols > .main { flex: 999 1 520px; min-width: 0; }
+  .cols > .main:empty { display: none; }
+  .cols > .side { flex: 1 1 340px; min-width: 0; display: grid; gap: 16px; }
+  .card-foot { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px -10px -6px; }
+  .card-foot .btn.text { text-align: left; line-height: 1.3; }
+
+  .list { list-style: none; margin: 0 -20px; padding: 0; }
+  .list li {
+    display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-top: 1px solid var(--line);
+    overflow-wrap: anywhere;
+  }
+  .title { flex: 1; min-width: 0; }
   .title small { display: block; color: var(--muted); font-size: 12px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--skip); }
+  .dot.done { background: var(--ok); }
+  .dot.failed { background: var(--warn); }
+  .tasks ul:not(.list) { margin: 0; padding-left: 20px; }
+  .tasks .note { margin-top: 12px; }
+
   .chip {
-    padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
-    color: var(--c); background: var(--cbg);
+    padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap;
+    color: var(--c); background: var(--cbg); flex: none;
   }
-  .chip.done { --c: var(--ok); --cbg: var(--ok-bg); }
-  .chip.failed { --c: var(--warn); --cbg: var(--warn-bg); }
-  .chip.skipped { --c: var(--idle); --cbg: var(--idle-bg); }
-  .btn.mini { padding: 6px 10px; font-size: 13px; width: auto; white-space: nowrap; }
-  .tasks .list.coupons li { grid-template-columns: 8.5em 1fr; }
-  .list.coupons .chip { justify-self: start; white-space: normal; }
   .chip.c-accepted { --c: var(--ok); --cbg: var(--ok-bg); }
   .chip.c-minimum { --c: var(--warn); --cbg: var(--warn-bg); }
   .chip.c-rejected { --c: var(--bad); --cbg: var(--bad-bg); }
   .chip.c-unknown, .chip.c-pending { --c: var(--idle); --cbg: var(--idle-bg); }
-  .title code { font: 600 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .coupon-form { display: grid; gap: 10px; margin-top: 12px; }
-  .coupon-form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-  .coupon-form input, .coupon-form textarea {
-    width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--line);
-    background: var(--bg); color: var(--text); font: 14px/1.4 ui-monospace, Menlo, monospace;
+  .list.coupons { margin-bottom: 8px; }
+  .title code { font: 500 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  .coupon-form { display: grid; gap: 10px; margin-top: 8px; }
+  .coupon-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .coupon-form input, .coupon-form textarea, .code input {
+    width: 100%; min-width: 0; padding: 10px; border-radius: 6px; border: 1px solid var(--field-line);
+    background: var(--field); color: var(--text); font-family: inherit; font-size: 14px; line-height: 1.4;
   }
-  .import .note { margin-top: 12px; }
-  .code { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 8px; }
-  .code input {
-    min-width: 0; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
-    background: var(--bg); color: var(--text); font: 13px ui-monospace, Menlo, monospace;
-  }
-  .code .btn.mini { margin-top: 0; }
-  .import .btn.mini { margin-top: 10px; }
-  .warn-text { color: var(--warn); }
-  .help { margin: 0; padding: 0 2px; color: var(--muted); font-size: 13px; }
+  .coupon-form textarea, .code input { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+  .code { display: flex; gap: 8px; margin-bottom: 8px; }
+  .code .btn.mini { min-height: 40px; border-radius: 8px; }
+  .import h3 { margin-top: 6px; }
+  .paste { margin-top: 8px; }
+  .paste summary { cursor: pointer; color: var(--link); font-weight: 500; }
+
+  details.shot { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 12px 20px; }
+  details.shot summary { cursor: pointer; font-weight: 500; }
+  details.shot img { display: block; max-width: 100%; max-height: 70vh; margin: 12px auto 0; border-radius: 8px; border: 1px solid var(--line); }
+  .help { margin: 0; padding: 0 4px; color: var(--muted); font-size: 13px; }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16 12c2.76 0 5-2.24 5-5s-2.24-5-5-5-5 2.24-5 5 2.24 5 5 5m5.45 5.6c-.39-.4-.88-.6-1.45-.6h-7l-2.08-.73.33-.94L13 16h2.8c.35 0 .63-.14.86-.37s.34-.51.34-.82c0-.54-.26-.91-.78-1.12L8.95 11H7v9l7 2 8.03-3c.01-.53-.19-1-.58-1.4M5 11H.984v11H5z"/></svg>
-    <h1>AliExpress Coins</h1>
-  </header>
-  <section class="card">
-    <span class="badge $tone">$status</span>
-    <p class="detail">$detail</p>
+  <section class="card hero $tone">
+    <div class="state">
+      <div class="icon">$icon</div>
+      <div>
+        <div class="state-text">$status</div>
+        <p class="detail">$detail</p>
+      </div>
+    </div>
     <dl>
       <div><dt>$last_success_label</dt><dd>$last_success</dd></div>
       <div><dt>$checked_at_label</dt><dd>$checked_at</dd></div>
       <div><dt>$login_expires_label</dt><dd>$login_expires</dd></div>
       $extra
     </dl>
+    <div class="actions">$actions</div>
   </section>
-  <section class="actions">$actions</section>
-  $tasks
+  <div class="cols">
+    <div class="main">$tasks</div>
+    <div class="side">$side</div>
+  </div>
   $shot
   <p class="help">$help</p>
 </main>

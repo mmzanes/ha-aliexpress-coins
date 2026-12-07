@@ -49,7 +49,7 @@ replaces the login that was there.
    computer reaches Home Assistant, change it to Home Assistant's IP address.
 4. Open the extension, paste the code and tap **Connect**. Chrome asks for permission to
    reach that address.
-5. Tap **Send login to Home Assistant**. The panel's **Login valid until** changes to the
+5. Tap **Send login**. The panel's **Login valid until** changes to the
    imported login's date. Tap **Check in now** to test it.
 
 The extension shows whether this Chrome is logged in to AliExpress and whether it

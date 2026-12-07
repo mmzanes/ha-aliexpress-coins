@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.1
+
+- New panel look, in Home Assistant's style: the status, its numbers and the main
+  buttons in one card at the top, then the coin tasks beside the coupons and login
+  import on a wide screen, stacked on a phone. Task states show as coloured dots.
+- The login import card is always open; pasting cookies by hand is folded under it.
+- The Chrome extension matches: blue bar, status card with icons, and a shorter
+  **Send login** button.
+
 ## 0.8.0
 
 - New login import, replacing 0.7.0's. A Chrome extension (in the repository's
