@@ -398,6 +398,11 @@ def task_done(m):
     return m.get("instanceStatus") == 2 or m.get("timesJoined", 0) >= m.get("timesLimit", 1)
 
 
+def task_step(m):
+    # A task may require three visits. Only retries at the same progress count together.
+    return m.get("taskId"), m.get("timesJoined", 0)
+
+
 def skip_reason(m):
     """Why a coin task is left alone, or None if the add-on may do it."""
     text = " ".join(str(m.get(k) or "") for k in ("mainTitle", "secondTitle", "materialUrl", "behaviorConfig"))
@@ -420,17 +425,41 @@ def load_seen():
 
 async def load_task_list(page, run):
     """Reload the coins page and return its coin tasks (None if the list never arrives)."""
-    for _ in range(2):  # the Pi sometimes needs more than 90 s for this page
-        run["tasks"] = None
-        try:
-            await page.goto(COIN_URL, wait_until="domcontentloaded", timeout=90000)
-        except PlaywrightError:
-            continue
-        for _ in range(60):
-            if run["tasks"] is not None:
-                return [m for g in run["tasks"] for m in g.get("materials", [])]
-            await page.wait_for_timeout(1000)
-    return None
+    # Detect the layout on each navigation, including changes within one run.
+    def on_request(request):
+        nonlocal requested
+        if "acs.aliexpress.com/h5/mtop" in request.url and "task.delivery.query" in request.url:
+            requested = True
+
+    page.on("request", on_request)
+    try:
+        for _ in range(2):  # the Pi sometimes needs more than 90 s for this page
+            requested = False
+            run["tasks"] = None
+            try:
+                await page.goto(COIN_URL, wait_until="domcontentloaded", timeout=90000)
+            except PlaywrightError:
+                continue
+            drawer = page.get_by_text(EARN_MORE_RE).filter(visible=True).first
+            clicks_left = 2
+            for tick in range(60):
+                if run["tasks"] is not None:
+                    return [m for g in run["tasks"] for m in g.get("materials", [])]
+                # Inline layouts fetch automatically. Give an in-flight request
+                # longer to finish before falling back to the drawer.
+                if tick >= 3 and clicks_left:
+                    try:
+                        if (await drawer.is_visible() and run["tasks"] is None
+                                and (not requested or tick >= 15)):
+                            clicks_left -= 1
+                            await drawer.click(timeout=3000)
+                            clicks_left = 0  # don't toggle the drawer closed
+                    except PlaywrightError:
+                        pass  # the button may be replaced during rendering
+                await page.wait_for_timeout(1000)
+        return None
+    finally:
+        page.remove_listener("request", on_request)
 
 
 async def do_task(ctx, page, m):
@@ -504,10 +533,12 @@ async def do_tasks(ctx, page, run, force=frozenset()):
     tries = collections.Counter()
     deadline = time.monotonic() + TASKS_BUDGET
     tasks, new, failures, reasons = [], {}, [], {}
+    load_failed = False
     earned_before = sum(run["earned"])
     while time.monotonic() < deadline:
         tasks = await load_task_list(page, run)
         if tasks is None:
+            load_failed = True
             failures.append("The task list did not load")
             break
         for m in tasks:
@@ -517,11 +548,11 @@ async def do_tasks(ctx, page, run, force=frozenset()):
                 if not first_run:
                     new[task_title(m)] = skip_reason(m) or "done automatically"
         todo = [m for m in tasks if not task_done(m) and allowed(m, force)
-                and tries[m.get("taskId")] < TASK_TRIES]
+                and tries[task_step(m)] < TASK_TRIES]
         if not todo:
             break
         m = todo[0]
-        tries[m.get("taskId")] += 1
+        tries[task_step(m)] += 1
         n = len(run["completes"])
         try:
             await do_task(ctx, page, m)
@@ -554,6 +585,7 @@ async def do_tasks(ctx, page, run, force=frozenset()):
         "failed": [i["title"] for i in items if i["state"] == "failed"],
         "items": items,
         "new": [f"{t} ({why})" for t, why in new.items()],
+        "load_failed": load_failed,
         "earned": sum(run["earned"]) - earned_before,
     }
 
@@ -569,7 +601,8 @@ async def run_tasks(ctx, page, run, force=frozenset()):
         await save_tasks(status="error", detail=f"{type(e).__name__}: {e}"[:500],
                          checked_at=now().isoformat(timespec="seconds"))
         return
-    await save_tasks(status="finished", detail="; ".join(run["log"])[:500], coins=coins + r["earned"],
+    await save_tasks(status="error" if r["load_failed"] else "finished",
+                     detail="; ".join(run["log"])[:500], coins=coins + r["earned"],
                      done=r["done"], skipped=r["skipped"], failed=r["failed"], items=r["items"],
                      new=r["new"], checked_at=now().isoformat(timespec="seconds"))
 

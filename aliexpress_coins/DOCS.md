@@ -218,10 +218,12 @@ The coins page also offers small tasks, such as "View Super discounts" (browse a
 unlocks the next. With the `extra_tasks` option on, the add-on works through them right
 after a successful check-in:
 
-1. Reload the coins page and read the task list from the AliExpress API.
+1. Reload the coins page and read the task list from the AliExpress API. If the
+   page does not load it automatically, open "Earn more coins". The add-on
+   checks this on each visit and reports an error if the list never arrives.
 2. Pick the first unfinished task that is allowed, tap it and stay on the page it
    opens for as long as it asks, scrolling a little.
-3. Repeat until no allowed task is left. Each run gives each task 2 tries and stops after 25 minutes.
+3. Repeat until no allowed task is left. Each required visit gets up to 2 tries. The run stops after 25 minutes.
 
 Only tasks that open or browse a page, plus the check-in bonus, are allowed. The add-on
 never does:
