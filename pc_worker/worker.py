@@ -181,14 +181,19 @@ status = Status()
 # supervisor then updates and starts it again on the new code.
 
 REPO = os.path.dirname(HERE)
+REPO_URL = CONFIG.get("repo_url") or "https://github.com/mmzanes/ha-aliexpress-coins"
 AUTO_UPDATE = bool(CONFIG.get("auto_update", True))
 UPDATE_EVERY = max(0.25, float(CONFIG.get("update_check_hours", 6))) * 3600
 UPDATED = 75  # the child's exit code when an update is waiting
 
 
 def git(*args):
+    # stdin=DEVNULL: never inherit this process's stdin (see watch_supervisor).
+    # safe.directory: the boot service may run as another owner than the clone's
+    # (e.g. a clone made in an administrator shell), which git otherwise refuses.
     try:
-        return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, timeout=180)
+        return subprocess.run(["git", "-c", "safe.directory=*", "-C", REPO, *args], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=180)
     except (OSError, subprocess.SubprocessError) as e:
         return subprocess.CompletedProcess(args, 1, "", str(e))
 
@@ -198,8 +203,40 @@ def version():
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def ensure_upstream():
+    """Make the current branch track the remote one, so pulls work on any clone.
+
+    A copy that was not made with "git clone" (or a branch made locally) has no
+    upstream branch; this adds the remote "origin" (repo_url) when it is missing
+    and sets the upstream. Returns an error text, or None when it is set up.
+    """
+    if git("rev-parse", "--abbrev-ref", "@{u}").returncode == 0:
+        return None
+    r = git("rev-parse", "--abbrev-ref", "HEAD")
+    if r.returncode:
+        return f"not a git checkout ({r.stderr.strip() or r.stdout.strip()})"
+    branch = r.stdout.strip()
+    if git("remote", "get-url", "origin").returncode:
+        r = git("remote", "add", "origin", REPO_URL)
+        if r.returncode:
+            return f"git remote add origin failed: {r.stderr.strip()}"
+    r = git("fetch", "-q", "origin", branch)
+    if r.returncode:
+        return f"git fetch origin {branch} failed: {r.stderr.strip()}"
+    r = git("branch", f"--set-upstream-to=origin/{branch}", branch)
+    if r.returncode:
+        return f"setting the upstream branch failed: {r.stderr.strip()}"
+    log.info("auto_update: %s now tracks origin/%s", branch, branch)
+    return None
+
+
 def can_update():
-    return AUTO_UPDATE and git("rev-parse", "--abbrev-ref", "@{u}").returncode == 0
+    if not AUTO_UPDATE:
+        return False
+    problem = ensure_upstream()
+    if problem:
+        log.info("auto_update: not updating: %s", problem)
+    return problem is None
 
 
 def update_waiting():
@@ -217,8 +254,6 @@ def update_waiting():
 def update():
     """Fast-forward this checkout; reinstall the packages if requirements.txt changed."""
     if not can_update():
-        if AUTO_UPDATE:
-            log.info("auto_update: not a git checkout with an upstream branch; not updating")
         return False
     before = version()
     r = git("pull", "--ff-only", "-q")
@@ -231,9 +266,41 @@ def update():
     log.info("updated %s -> %s", before, after)
     if git("diff", "--quiet", before, after, "--", "pc_worker/requirements.txt").returncode:
         log.info("requirements.txt changed: installing packages")
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", os.path.join(HERE, "requirements.txt")])
-        subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"])
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", os.path.join(HERE, "requirements.txt")],
+                       stdin=subprocess.DEVNULL)
+        subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], stdin=subprocess.DEVNULL)
     return True
+
+
+def watch_supervisor():
+    """End this child when its supervisor ends.
+
+    Waits on the supervisor's process handle (Windows) or watches the parent PID
+    (macOS, Linux). Not a read on an inherited pipe: on Windows a thread blocked
+    reading a pipe makes every new subprocess that inherits it hang (git, shutdown).
+    """
+    pid = int(os.environ.get("AEC_SUPERVISOR_PID") or 0)
+    if not pid:
+        return
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            log.warning("cannot watch the supervisor (error %d)", ctypes.get_last_error())
+            return
+        kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)  # INFINITE: until it exits
+    else:
+        while os.getppid() == pid:
+            time.sleep(5)
+    log.info("the supervisor is gone; stopping")
+    logging.shutdown()
+    os._exit(0)
 
 
 def supervise():
@@ -242,9 +309,10 @@ def supervise():
             update()
         except Exception:
             log.exception("update failed")
-        # The child's stdin is a pipe only this process holds: when the supervisor ends
-        # (the service is stopped), the child reads EOF and ends too, never left behind.
-        child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "child"], stdin=subprocess.PIPE)
+        # The child watches this process and ends with it (watch_supervisor), so
+        # stopping the service never leaves a worker behind.
+        child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "child"], stdin=subprocess.DEVNULL,
+                                 env={**os.environ, "AEC_SUPERVISOR_PID": str(os.getpid())})
         try:
             rc = child.wait()
         except KeyboardInterrupt:
@@ -333,7 +401,7 @@ async def check_in(tasks_only=False):
 
 
 def _run(cmd):
-    r = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    r = subprocess.run(cmd, check=False, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if r.returncode:
         log.warning("%s failed (%d): %s", " ".join(cmd), r.returncode, (r.stderr or r.stdout).strip())
     return r.returncode == 0
@@ -534,22 +602,13 @@ def main():
     if what == "serve":
         supervise()
     elif what == "child":
-        def end_with_parent():
-            try:  # unbuffered: a buffered read blocks interpreter shutdown
-                while os.read(0, 4096):
-                    pass
-            except OSError:
-                return
-            log.info("the supervisor is gone; stopping")
-            os._exit(0)
-
-        threading.Thread(target=end_with_parent, daemon=True).start()
+        threading.Thread(target=watch_supervisor, daemon=True).start()
         try:
             rc = asyncio.run(serve()) or 1  # serve() returns only for an update
         except KeyboardInterrupt:
             rc = 0
         logging.shutdown()
-        os._exit(rc)  # not sys.exit: the stdin thread is still reading
+        os._exit(rc)  # not sys.exit: the watcher thread is still waiting
     elif what == "check":
         asyncio.run(check())
     elif what == "run":
