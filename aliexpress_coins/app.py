@@ -23,6 +23,11 @@ Chrome extension in extension/; every request needs the panel's token:
   POST /api/login     replace the login with the cookies in the body
   GET  /api/worker/login   the login's cookies, for the worker (pc_worker/)
   POST /api/worker/state   the worker's check-in status, shown here and in the sensor
+  POST /api/worker/hello   a worker says it exists (name, MQTT topic, Online entity)
+
+With a worker online, the panel's Check in now (and Retry extra tasks) sends the run
+to the worker over MQTT, through Home Assistant's mqtt.publish; "here" still runs it
+in this add-on. POST /api/collect from Home Assistant runs here unless where=worker.
 
 The same file runs on another computer as a library of pc_worker/worker.py: it sets
 AEC_DATA before the import and replaces push_state, and nothing below starts the
@@ -45,7 +50,7 @@ import tempfile
 import time
 from contextlib import closing
 
-from aiohttp import ClientSession, WSMsgType, web
+from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
@@ -138,6 +143,9 @@ TEXT = {
         "f_error": "Error", "f_budget": "Not tried: the 25-minute limit ran out",
         "f_unknown": "No reason recorded",
         "collect": "Check in now", "login": "Open browser to log in",
+        "collect_on": "Check in on {name}", "collect_here": "Check in here instead",
+        "ran_on": "Last run on {name}", "running_on": "Running on {name}",
+        "sent": "Sent to {name}, waiting for it to start…", "send_failed": "Could not reach {name}",
         "back": "Back to browser", "close": "Close browser",
         "login_open": "The login browser is open. It closes by itself after 15 minutes.",
         "screenshot": "Last screenshot",
@@ -187,6 +195,9 @@ TEXT = {
         "f_error": "Erro", "f_budget": "Não tentada: acabou o limite de 25 minutos",
         "f_unknown": "Sem motivo registrado",
         "collect": "Fazer check-in agora", "login": "Abrir navegador para login",
+        "collect_on": "Fazer check-in no {name}", "collect_here": "Fazer aqui mesmo",
+        "ran_on": "Última execução no {name}", "running_on": "Rodando no {name}",
+        "sent": "Enviado para o {name}, esperando começar…", "send_failed": "Não foi possível falar com o {name}",
         "back": "Voltar ao navegador", "close": "Fechar navegador",
         "login_open": "O navegador de login está aberto. Ele fecha sozinho após 15 minutos.",
         "screenshot": "Última captura de tela",
@@ -732,13 +743,73 @@ async def started(request, ok):
     return web.json_response({"started": True}, status=202)
 
 
+sent = {}  # the last run sent to a worker from the panel: name, at (monotonic), error
+
+
+def ha_headers():
+    return {"Authorization": f"Bearer {os.environ['SUPERVISOR_TOKEN']}"}
+
+
+async def online_worker():
+    """The worker that said hello, if Home Assistant shows it online; else None."""
+    w = load_status().get("worker") or {}
+    entity, topic = w.get("online_entity"), w.get("topic")
+    if not (entity and topic):
+        return None
+    try:
+        async with ClientSession() as s, s.get(f"http://supervisor/core/api/states/{entity}",
+                                               headers=ha_headers(), timeout=ClientTimeout(total=5)) as r:
+            state = (await r.json()).get("state") if r.status == 200 else None
+    except Exception as e:
+        print("online_worker:", e)
+        return None
+    return w if state == "on" else None
+
+
+async def send_to_worker(request, w, action):
+    """Publish a command on the worker's topic through Home Assistant's MQTT."""
+    name = w.get("name") or "worker"
+    try:
+        async with ClientSession() as s, s.post(
+            "http://supervisor/core/api/services/mqtt/publish", headers=ha_headers(),
+            json={"topic": f"{w['topic']}/command", "payload": json.dumps({"action": action, "shutdown": False})},
+            timeout=ClientTimeout(total=10),
+        ) as r:
+            ok = r.status < 400
+            error = "" if ok else f"HTTP {r.status}: {(await r.text())[:200]}"
+    except Exception as e:
+        ok, error = False, f"{type(e).__name__}: {e}"
+    sent.update(name=name, at=time.monotonic(), error=error)
+    print(f"sent {action} to {name}" if ok else f"sending {action} to {name} failed: {error}")
+    if ingress(request):
+        raise web.HTTPFound(f"{ingress(request)}/")
+    if not ok:
+        return web.json_response({"error": error}, status=502)
+    return web.json_response({"sent_to": name}, status=202)
+
+
+async def where_to_run(request, form):
+    """The online worker for this request, or None to run here.
+
+    From the panel a run goes to an online worker unless the form says where=here;
+    from Home Assistant (rest_command) it runs here unless it asks for where=worker.
+    """
+    where = form.get("where") or request.query.get("where") or ("worker" if ingress(request) else "here")
+    return await online_worker() if where == "worker" else None
+
+
 async def api_collect(request):
+    form = await request.post()
+    if w := await where_to_run(request, form):
+        return await send_to_worker(request, w, "collect")
     return await started(request, start_collect())
 
 
 async def api_tasks(request):
     form = await request.post()
     force = frozenset(form.getall("force", []) + request.query.getall("force", []))
+    if not force and (w := await where_to_run(request, form)):  # "try anyway" runs here only
+        return await send_to_worker(request, w, "tasks")
     return await started(request, start_collect(tasks_only=True, force=force))
 
 
@@ -882,9 +953,27 @@ async def worker_state(request):
         if key in body:
             st[key] = body[key]
     st["ran_on"] = str(body.get("ran_on") or "")[:64]
+    remember_worker(st, body.get("worker"))
     with open(STATUS_FILE, "w", encoding="utf-8") as f:
         json.dump(st, f)
     await push_state(st)
+    return web.json_response({"ok": True})
+
+
+def remember_worker(st, w):
+    """Keep the worker's name, MQTT topic and Online entity, so the panel can send it runs."""
+    if isinstance(w, dict) and w.get("topic") and w.get("online_entity"):
+        st["worker"] = {k: str(w.get(k) or "")[:200] for k in ("name", "topic", "online_entity")}
+
+
+async def worker_hello(request):
+    body = await request.json()
+    st = load_status()
+    remember_worker(st, body if isinstance(body, dict) else None)
+    if "worker" not in st:
+        return web.json_response({"error": "Expected name, topic and online_entity"}, status=400)
+    with open(STATUS_FILE, "w", encoding="utf-8") as f:
+        json.dump(st, f)
     return web.json_response({"ok": True})
 
 
@@ -1013,14 +1102,24 @@ async def index(request):
         return f'<div class="progress">{bar}<small>{label} · {t["auto_refresh"]}</small></div>'
 
     idle = not login and status != "running" and not tasks_running
+    worker = await online_worker() if idle else None
+    wname = esc((worker or {}).get("name") or "")
+    just_sent = sent and time.monotonic() - sent["at"] < 60 and idle
     shot_link = (f'<a class="btn text" href="{base}/last.png" target="_blank" rel="noopener">{t["see_shot"]}</a>'
                  if os.path.exists(SHOT_FILE) else "")
 
     # ---- status card ----
     detail = ""
-    if status == "running":
+    if just_sent and not sent.get("error"):
+        detail = progress(t["sent"].format(name=esc(sent["name"])))
+    elif just_sent:
+        detail = alert("bad", t["send_failed"].format(name=esc(sent["name"])), sent["error"])
+    elif status == "running":
         started = ago(st.get("checked_at"))
-        detail = progress(t["started_ago"].format(t=started) if started else t["running"])
+        label = t["started_ago"].format(t=started) if started else t["running"]
+        if st.get("ran_on"):
+            label = f'{t["running_on"].format(name=esc(st["ran_on"]))} · {label}'
+        detail = progress(label)
     elif status == "session_expired":
         detail = alert("warn", "", t["session_help"])
     elif tone in ("warn", "bad"):
@@ -1035,8 +1134,15 @@ async def index(request):
             actions = (button("/login/start", t["login"], "primary", "get")
                        + f'<a class="btn" href="#import" onclick="openImport()">{t["import_open"]}</a>'
                        + button("/api/collect", t["collect"]))
+        elif worker:  # the run goes to the worker; "here" stays one tap away
+            actions = (button("/api/collect", t["collect_on"].format(name=wname), "primary", hidden={"where": "worker"})
+                       + button("/api/collect", t["collect_here"], "", hidden={"where": "here"})
+                       + button("/login/start", t["login"], "", "get"))
         else:
-            actions = button("/api/collect", t["collect"], "primary") + button("/login/start", t["login"], "", "get")
+            actions = (button("/api/collect", t["collect"], "primary", hidden={"where": "here"})
+                       + button("/login/start", t["login"], "", "get"))
+    if st.get("ran_on") and status != "running" and not just_sent:
+        detail += f'<p class="note">{t["ran_on"].format(name=esc(st["ran_on"]))}</p>'
 
     # ---- coin tasks ----
     extra, task_list = "", ""
@@ -1131,7 +1237,7 @@ async def index(request):
         template = string.Template(f.read())
     page = template.substitute(
         lang="pt-BR" if lang == "pt" else "en",
-        refresh=('<meta http-equiv="refresh" content="5">' if status == "running" else
+        refresh=('<meta http-equiv="refresh" content="5">' if status == "running" or just_sent else
                  '<meta http-equiv="refresh" content="10">' if tasks_running else ""),
         tone=tone,
         icon=ICONS[tone],
@@ -1174,6 +1280,7 @@ async def on_startup(app):
     ext.router.add_post("/api/login", ext_login)
     ext.router.add_get("/api/worker/login", worker_login)
     ext.router.add_post("/api/worker/state", worker_state)
+    ext.router.add_post("/api/worker/hello", worker_hello)
     app["ext"] = web.AppRunner(ext, access_log=None)
     await app["ext"].setup()
     await web.TCPSite(app["ext"], port=IMPORT_PORT).start()

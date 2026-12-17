@@ -300,5 +300,6 @@ The browser always uses the time zone set in Home Assistant.
 
 Chromium is heavy for a Raspberry Pi. With port `8100/tcp` mapped, a Windows, macOS or
 Linux computer on your network can do the runs instead: Home Assistant wakes it, sends the command over MQTT and turns it off
-again. The login, this panel and the sensor stay here. See `pc_worker/README.md` in the
-repository.
+again. The login, this panel and the sensor stay here. While the worker is online, the
+panel's **Check in now** sends the run to it (**Check in here instead** runs it in the
+add-on). See `pc_worker/README.md` in the repository.

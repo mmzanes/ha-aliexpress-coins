@@ -102,6 +102,7 @@ AUTH = {"Authorization": f"Bearer {_token}"}
 TOPIC = CONFIG.get("topic", "aliexpress_coins/pc").rstrip("/")
 # Entity and client IDs come from the topic: stable if the computer is renamed, one set per worker.
 SLUG = "".join(ch if ch.isalnum() else "_" for ch in TOPIC.lower()).strip("_")
+WHO = {"name": NAME, "topic": TOPIC, "online_entity": f"binary_sensor.{SLUG}"}
 SYNCED = os.path.join(DATA, "login_synced")  # the add-on's login_expires when we last copied it
 SHUTDOWN_DELAY = int(CONFIG.get("shutdown_delay", 120))
 LANG = "pt" if str(CONFIG.get("language") or CONFIG.get("locale", "")).lower().startswith("pt") else "en"
@@ -340,12 +341,20 @@ async def push_to_addon(st):
     and to this worker's own Status entity over MQTT."""
     status.from_run(st)
     try:
-        await addon("POST", "/api/worker/state", json={**st, "ran_on": NAME})
+        await addon("POST", "/api/worker/state", json={**st, "ran_on": NAME, "worker": WHO})
     except Exception as e:  # the run goes on; the final state is sent again at the end
         log.warning("push to add-on failed: %s", e)
 
 
 aec.push_state = push_to_addon
+
+
+async def hello():
+    """Tell the add-on this worker exists, so its panel can send runs here."""
+    try:
+        await addon("POST", "/api/worker/hello", json=WHO)
+    except Exception as e:  # an add-on before 0.11.0 has no such route; it still works without
+        log.info("hello to the add-on failed: %s", e)
 
 
 def read_synced():
@@ -496,6 +505,7 @@ async def serve():
         discovery(c)
         c.publish(f"{TOPIC}/availability", "online", retain=True)
         loop.call_soon_threadsafe(status.set)  # republish the current state (retained)
+        asyncio.run_coroutine_threadsafe(hello(), loop)
 
     def on_message(c, userdata, msg):
         try:
@@ -533,6 +543,12 @@ async def serve():
             action = str(cmd.get("action") or "collect").lower()
             if action == "_restart":
                 return UPDATED
+            if action == "update":  # look for an update now instead of at the next check
+                if not busy and await asyncio.to_thread(update_waiting):
+                    log.info("update requested and waiting: restarting to apply it")
+                    return UPDATED
+                log.info("update requested: nothing new")
+                continue
             log.info("command: %s", cmd)
             if action not in ("collect", "tasks"):
                 log.warning("unknown action %r", action)

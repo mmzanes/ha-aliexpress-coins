@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0
+
+- **The panel sends runs to an online worker**: with a worker online, **Check in now**
+  becomes **Check in on <worker>** and sends the run over MQTT (through Home Assistant's
+  `mqtt.publish`); **Check in here instead** still runs it in the add-on. **Retry extra
+  tasks** goes to the worker too. With no worker online the panel works as before.
+- The status card says where the last run happened and where a run is going on.
+- `POST /api/worker/hello` on the extension port: a worker says it exists (needs the
+  worker from this version or later). `POST /api/collect` and `/api/tasks` take
+  `where=worker` or `where=here`; called from Home Assistant they still run here by default.
+
 ## 0.10.0
 
 - **Run the check-in on another computer**: the new `pc_worker/` runs the same check-in

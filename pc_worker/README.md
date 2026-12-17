@@ -92,7 +92,9 @@ named in the `locale`'s language (Portuguese or English). With the default topic
 | `button.aliexpress_coins_pc_tasks` | **Coin tasks only** |
 | `button.aliexpress_coins_pc_keep_on` | **Keep on**: cancels a shutdown that is counting down, or the one the current run would do |
 
-The buttons and Status are unavailable while the computer is off. The add-on's
+The buttons and Status are unavailable while the computer is off. When the worker
+connects it also tells the add-on about itself (add-on 0.11.0 or later): while it is
+online, the add-on panel's **Check in now** sends the run to it. The add-on's
 `sensor.aliexpress_coins` still has the coins result, with `ran_on` naming the computer.
 
 ### Wake, collect and turn off: the script blueprint
@@ -134,6 +136,7 @@ actions:
 | `{"action": "collect", "shutdown": false}` | check-in and coin tasks |
 | `{"action": "tasks"}` | only the coin tasks |
 | `{"action": "cancel_shutdown"}` | keep the computer on; handled at once, even during a run |
+| `{"action": "update"}` | look for an update now and restart on it (when idle) |
 
 With `"shutdown": true`, the worker shuts the computer down `shutdown_delay` seconds
 after the run; the system shows its own warning.
