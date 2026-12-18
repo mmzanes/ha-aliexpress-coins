@@ -109,8 +109,13 @@ DONE_RE = re.compile(r"today\s*✓|hoje\s*✓|check-in coins tomorrow|moedas de 
 SAFE_TASK_TYPES = {0, 15}
 # Never view or tap ads to earn coins: that is fake ad traffic billed to advertisers.
 AD_RE = re.compile(r"sponsor|patrocin|adclick|adpost|recommends\.html", re.I)
-# "Earn more >" opens the drawer with the rest of the task list.
+# "Earn more coins" opens the drawer with the task list. Since December 2026 the
+# coins page shows no task at all until it is opened, and asks for the list then.
 EARN_MORE_RE = re.compile(r"^\s*(earn more|ganhe mais)", re.I)
+# A task row's button in that drawer.
+GO_RE = re.compile(r"^\s*(go|ir|vai|ver)\s*!?\s*$", re.I)
+# "Tap 3 items on this page to earn 5 coins": the task wants taps, not only browsing.
+TAP_RE = re.compile(r"\b(?:tap|click|toque(?:\s+em)?|clique(?:\s+em)?)\s+(\d+)\s+(?:items?|itens|produtos?)", re.I)
 # A task row's reward pill, "+5"; PILL_XPATH finds the row that holds one.
 PILL_RE = re.compile(r"^\s*\+\s*\d+\s*$")
 PILL_XPATH = "starts-with(normalize-space(text()), '+')"
@@ -429,18 +434,49 @@ def load_seen():
         return None
 
 
+def task_groups(j):
+    """The task groups in an mtop answer (dicts that carry "materials"), or None."""
+    res = (j.get("data") or {}).get("result") if isinstance(j, dict) else None
+    def groups(v):
+        return isinstance(v, list) and any(isinstance(g, dict) and "materials" in g for g in v)
+    if groups(res):
+        return res
+    if isinstance(res, dict):
+        if "materials" in res:
+            return [res]
+        for v in res.values():
+            if groups(v):
+                return v
+    return None
+
+
+async def open_task_drawer(page):
+    """Tap "Earn more coins"; the drawer that opens holds the task list."""
+    try:
+        await page.get_by_text(EARN_MORE_RE).filter(visible=True).first.click(force=True, timeout=15000)
+        return True
+    except PlaywrightError:
+        return False
+
+
 async def load_task_list(page, run):
-    """Reload the coins page and return its coin tasks (None if the list never arrives)."""
+    """Reload the coins page, open the task drawer and return its coin tasks
+    (None if the list never arrives). The drawer stays open for do_task."""
     for _ in range(2):  # the Pi sometimes needs more than 90 s for this page
         run["tasks"] = None
         try:
             await page.goto(COIN_URL, wait_until="domcontentloaded", timeout=90000)
         except PlaywrightError:
             continue
-        for _ in range(60):
-            if run["tasks"] is not None:
+        opened = False
+        for i in range(75):
+            if run["tasks"] is not None and (opened or i >= 15):
                 return [m for g in run["tasks"] for m in g.get("materials", [])]
+            if not opened and i >= 8 and i % 8 == 0:  # once the button is there; again if it was not yet
+                opened = await open_task_drawer(page)
             await page.wait_for_timeout(1000)
+        if run["tasks"] is not None:
+            return [m for g in run["tasks"] for m in g.get("materials", [])]
     return None
 
 
@@ -464,7 +500,10 @@ async def do_task(ctx, page, m):
         # Each task row ends in a "+5" pill: that is what starts the task, not the title.
         row = shown.first.locator(f"xpath=ancestor::*[.//*[{PILL_XPATH}]][1]")
         pill = row.get_by_text(PILL_RE).filter(visible=True)
+        go = row.get_by_text(GO_RE).filter(visible=True)
         target = shown
+        if await go.count() == 1:  # the drawer's rows start with their GO button
+            pill = go
         # Only a pill on the title's own line: a row without one would otherwise find
         # the pill of another task further up the list.
         if await pill.count() == 1:
@@ -482,6 +521,8 @@ async def do_task(ctx, page, m):
         secs = 15
     await page.wait_for_timeout(4000)
     target = ctx.pages[-1]  # some tasks open a new tab
+    if taps := TAP_RE.search(" ".join(str(m.get(k) or "") for k in ("mainTitle", "secondTitle"))):
+        await tap_items(ctx, target, int(taps[1]))
     for _ in range((secs + 12) // 3):  # browse: scroll a little every 3 s
         try:
             await target.evaluate("window.scrollBy(0, 350)")
@@ -490,6 +531,27 @@ async def do_task(ctx, page, m):
         await page.wait_for_timeout(3000)
     for p in ctx.pages[1:]:
         await p.close()
+
+
+async def tap_items(ctx, target, n):
+    """Open n products on the task's page, one after another, coming back each time."""
+    home = target.url
+    for i in range(n):
+        items = target.locator("a[href*='/item/'], a[href*='productId']").filter(visible=True)
+        if not await items.count():
+            items = target.get_by_text(re.compile(r"^\s*(R\$|US\s?\$|\$|€)\s?\d")).filter(visible=True)
+        try:
+            await items.nth(i).scroll_into_view_if_needed(timeout=10000)
+            tabs = len(ctx.pages)
+            await items.nth(i).click(force=True, timeout=10000)
+            await target.wait_for_timeout(6000)
+            for p in ctx.pages[tabs:]:
+                await p.close()
+            if target.url != home:
+                await target.go_back(wait_until="domcontentloaded", timeout=30000)
+                await target.wait_for_timeout(2000)
+        except PlaywrightError:
+            break
 
 
 def fail_reason(e):
@@ -516,11 +578,16 @@ async def do_tasks(ctx, page, run, force=frozenset()):
     deadline = time.monotonic() + TASKS_BUDGET
     tasks, new, failures, reasons = [], {}, [], {}
     earned_before = sum(run["earned"])
+    seen_list = False
     while time.monotonic() < deadline:
         tasks = await load_task_list(page, run)
         if tasks is None:
+            if not seen_list:  # never got one: say so, with the task APIs the page did call
+                apis = sorted({c["api"] for c in run.get("mtop_ref", []) if "task" in c["api"]})
+                raise RuntimeError(f"The task list did not load (task APIs called: {', '.join(apis) or 'none'})")
             failures.append("The task list did not load")
             break
+        seen_list = True
         for m in tasks:
             tid = str(m.get("taskId"))
             if tid not in seen:
@@ -592,6 +659,7 @@ async def collect(tasks_only=False, force=frozenset()):
     """
     mtop = []
     run = {"tasks": None, "earned": [], "log": [], "completes": []}
+    run["mtop_ref"] = mtop  # for do_tasks' message when the list never arrives
 
     async def on_response(r):
         if "acs.aliexpress.com/h5/mtop" not in r.url:
@@ -602,9 +670,7 @@ async def collect(tasks_only=False, force=frozenset()):
             body = None
         api = r.url.split("/h5/")[1].split("/")[0]
         try:
-            if body and "task.delivery.query" in api:
-                run["tasks"] = json.loads(body)["data"]["result"]
-            elif body and "task.process.complete" in api:
+            if body and "task.process.complete" in api:
                 j = json.loads(body)
                 res = (j.get("data") or {}).get("result") or {}
                 ok = bool(res.get("completeSuccess"))
@@ -614,6 +680,8 @@ async def collect(tasks_only=False, force=frozenset()):
                 if ok:
                     run["earned"].append(sum(int(i.get("interestNum") or 0)
                                              for i in (res.get("interestIssueResultMap") or {}).values()))
+            elif body and "task" in api and (groups := task_groups(json.loads(body))) is not None:
+                run["tasks"] = groups  # task.delivery.query, or whatever list the drawer asks for now
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
         if "stay.time.report" not in api:  # a heartbeat every few seconds while browsing

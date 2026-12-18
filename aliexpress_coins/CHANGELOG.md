@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.2
+
+- **Coin tasks work again**: since mid-December the coins page shows no task until
+  **Earn more coins** is tapped, so every run found an empty list (+0 coins). The run now
+  opens that drawer and reads the task list from it, taps a task's **GO** button, and for
+  "Tap 3 items on this page" tasks opens that many products.
+- When the list still does not load, the tasks card says so as an error, with the task
+  APIs the page called, instead of "No task list yet".
+
 ## 0.11.1
 
 - `/ping` on the extension port also gives `login_changed`: when this profile's cookies
