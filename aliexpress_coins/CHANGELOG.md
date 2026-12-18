@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.1
+
+- `/ping` on the extension port also gives `login_changed`: when this profile's cookies
+  last changed. A check-in here renews the session cookies, so a worker now copies the
+  login again after one, instead of finding its copy refused the next morning.
+- Worker: the supervisor ignores the console Ctrl+C/Ctrl+Break events Chromium and
+  Playwright send when they stop, and runs the worker in a process group of its own.
+  On Windows those events killed the supervisor (and so the run) while the worker
+  copied the login again.
+- Worker: auto_update works on a clone whose remote has no fetch rule ("origin/main is
+  not a branch").
+- Script blueprint: if the worker goes offline during the run, it waits for it and tries
+  once more; if it still does not finish, it falls back to the add-on instead of waiting
+  for the whole timeout.
+
 ## 0.11.0
 
 - **The panel sends runs to an online worker**: with a worker online, **Check in now**

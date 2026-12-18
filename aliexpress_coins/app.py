@@ -900,8 +900,20 @@ async def need_token(request, handler):
     return await handler(request)
 
 
+def login_changed():
+    """When this profile's cookies last changed (ISO 8601), or None.
+
+    A run here renews AliExpress's session cookies; a worker's copy of the login is
+    stale after that even when login_expires stays the same.
+    """
+    try:
+        return datetime.datetime.fromtimestamp(os.path.getmtime(COOKIES)).astimezone().isoformat(timespec="seconds")
+    except OSError:
+        return None
+
+
 async def ext_ping(request):
-    return web.json_response({"ok": True, "login_expires": login_expires()})
+    return web.json_response({"ok": True, "login_expires": login_expires(), "login_changed": login_changed()})
 
 
 async def ext_login(request):

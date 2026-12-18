@@ -31,6 +31,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -221,14 +222,24 @@ def ensure_upstream():
         r = git("remote", "add", "origin", REPO_URL)
         if r.returncode:
             return f"git remote add origin failed: {r.stderr.strip()}"
-    r = git("fetch", "-q", "origin", branch)
-    if r.returncode:
-        return f"git fetch origin {branch} failed: {r.stderr.strip()}"
+    if git("config", "--get-all", "remote.origin.fetch").returncode:  # a remote without a fetch rule
+        git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    problem = fetch_branch(branch)
+    if problem:
+        return problem
     r = git("branch", f"--set-upstream-to=origin/{branch}", branch)
     if r.returncode:
         return f"setting the upstream branch failed: {r.stderr.strip()}"
     log.info("auto_update: %s now tracks origin/%s", branch, branch)
     return None
+
+
+def fetch_branch(branch):
+    """Fetch the remote branch into origin/<branch> by name: a plain "git fetch origin
+    main" only fills FETCH_HEAD when the remote has no fetch rule, and then
+    origin/main "is not a branch". Returns an error text, or None."""
+    r = git("fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+    return f"git fetch origin {branch} failed: {r.stderr.strip()}" if r.returncode else None
 
 
 def can_update():
@@ -244,9 +255,9 @@ def update_waiting():
     """True when the remote branch has commits this checkout lacks (fetches first)."""
     if not can_update():
         return False
-    r = git("fetch", "-q")
-    if r.returncode:
-        log.warning("update check: git fetch failed: %s", r.stderr.strip())
+    problem = fetch_branch(git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
+    if problem:
+        log.warning("update check: %s", problem)
         return False
     r = git("rev-list", "--count", "HEAD..@{u}")
     return r.returncode == 0 and int(r.stdout.strip() or 0) > 0
@@ -305,6 +316,16 @@ def watch_supervisor():
 
 
 def supervise():
+    if not CONSOLE:
+        # Under the boot service, the supervisor and the worker share a hidden console.
+        # A Ctrl+C/Ctrl+Break event sent to it (Chromium and Playwright's driver send
+        # them when they stop) would kill the supervisor too: ignore them here, and
+        # give the worker a process group of its own (Windows) or session (elsewhere).
+        for name in ("SIGINT", "SIGBREAK"):
+            if hasattr(signal, name):
+                signal.signal(getattr(signal, name), signal.SIG_IGN)
+    isolate = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
+               else {"start_new_session": True})
     while True:
         try:
             update()
@@ -312,13 +333,16 @@ def supervise():
             log.exception("update failed")
         # The child watches this process and ends with it (watch_supervisor), so
         # stopping the service never leaves a worker behind.
-        child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "child"], stdin=subprocess.DEVNULL,
-                                 env={**os.environ, "AEC_SUPERVISOR_PID": str(os.getpid())})
         try:
+            child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "child"], stdin=subprocess.DEVNULL,
+                                     env={**os.environ, "AEC_SUPERVISOR_PID": str(os.getpid())}, **isolate)
             rc = child.wait()
         except KeyboardInterrupt:
             child.terminate()
             return
+        except Exception:
+            log.exception("supervisor: could not run the worker")
+            rc = None
         if rc == UPDATED:
             continue  # update and start again at once
         log.warning("worker exited with %s; starting it again in 30 s", rc)
@@ -367,8 +391,12 @@ def read_synced():
 
 async def sync_login(force=False):
     """Copy the add-on's login into this PC's profile when it changed. True if copied."""
-    expires = (await addon("GET", "/ping")).get("login_expires") or ""
-    if not force and read_synced() == expires and os.path.isdir(aec.PROFILE):
+    ping = await addon("GET", "/ping")
+    expires = ping.get("login_expires") or ""
+    # The add-on's own runs renew the session cookies, which makes this copy stale even
+    # when the login date stays the same: login_changed (add-on 0.11.1) says when they did.
+    version = f"{expires}|{ping.get('login_changed') or ''}"
+    if not force and read_synced() == version and os.path.isdir(aec.PROFILE):
         return False
     status.set("syncing_login", detail="")
     body = await addon("GET", "/api/worker/login")
@@ -381,7 +409,7 @@ async def sync_login(force=False):
         finally:
             await ctx.close()
     with open(SYNCED, "w", encoding="utf-8") as f:
-        f.write(body.get("login_expires") or expires)
+        f.write(version)
     log.info("login copied from the add-on: %d cookies, valid until %s", len(cookies), expires)
     return True
 
