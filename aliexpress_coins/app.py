@@ -651,7 +651,9 @@ DEALS_JS = r"""
   // Text can be split over many spans ("-", "65", "%"), so work on each card's whole
   // innerText: from every picture, climb to the biggest box that still holds one
   // discount and a price (a box with two discounts is the list, not a card).
-  const pctRe = /[-−–]\s?(\d{1,2})\s?%/, pctAll = /[-−–]\s?\d{1,2}\s?%/g;
+  // The app shows "-65%"; the mobile web page the run opens shows "10% off".
+  const pctRe = /[-−–]\s?(\d{1,2})\s?%|(\d{1,2})\s?%\s?(?:off|de desconto|desconto)/i;
+  const pctAll = /[-−–]\s?\d{1,2}\s?%|\d{1,2}\s?%\s?(?:off|de desconto|desconto)/gi;
   const priceRe = /(R\$|US\s?\$|\$|€)\s?\d[\d.,]*/;
   const cards = new Set();
   for (const img of document.querySelectorAll('img')) {
@@ -677,7 +679,8 @@ DEALS_JS = r"""
     const price = (lines.find((x, i) => priceRe.test(x) && i !== disc && i !== disc + 1) || '').match(priceRe)?.[0] || '';
     const a = card.closest('a[href]') || card.querySelector('a[href]');
     const img = card.querySelector('img');
-    out.push({title, pct: +(text.match(pctRe) || [])[1] || 0, price, saving,
+    const m = text.match(pctRe) || [];
+    out.push({title, pct: +(m[1] || m[2]) || 0, price, saving,
               url: a ? a.href : '', img: img ? (img.currentSrc || img.src || '') : ''});
   }
   return out;
@@ -688,7 +691,7 @@ DEALS_DEBUG_JS = r"""
 () => {
   const t = document.body.innerText || '';
   return {imgs: document.images.length, url: location.href,
-          around: (t.match(/.{0,60}\d{1,2}\s?%.{0,60}/g) || []).slice(0, 8)};
+          around: (t.replace(/\n+/g, ' | ').match(/.{0,120}\d{1,2}\s?%.{0,120}/g) || []).slice(0, 4)};
 }
 """
 DEALS_SHOWN = 10

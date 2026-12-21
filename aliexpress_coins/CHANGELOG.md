@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.5
+
+- Coin discounts: the mobile web page shows them as "10% off", not "-65%" as the app
+  does; both are read now.
+
 ## 0.11.4
 
 - Coin discounts: find the product cards from their pictures and read each card's whole
