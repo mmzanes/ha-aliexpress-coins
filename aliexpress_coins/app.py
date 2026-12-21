@@ -648,19 +648,26 @@ async def do_tasks(ctx, page, run, force=frozenset()):
 # take off ("Disc: R$7,96"). Kept to text and links, so a new layout just finds none.
 DEALS_JS = r"""
 () => {
-  const pctRe = /-\s?(\d{1,2})\s?%/, priceRe = /(R\$|US\s?\$|\$|€)\s?\d[\d.,]*/;
-  const out = [], seen = new Set();
-  const leaves = [...document.querySelectorAll('body *')].filter(
-    (e) => e.children.length === 0 && (e.textContent || '').length < 12 && pctRe.test(e.textContent || ''));
-  for (const leaf of leaves) {
-    let card = null;
-    for (let el = leaf.parentElement; el && el !== document.body; el = el.parentElement) {
+  // Text can be split over many spans ("-", "65", "%"), so work on each card's whole
+  // innerText: from every picture, climb to the biggest box that still holds one
+  // discount and a price (a box with two discounts is the list, not a card).
+  const pctRe = /[-−–]\s?(\d{1,2})\s?%/, pctAll = /[-−–]\s?\d{1,2}\s?%/g;
+  const priceRe = /(R\$|US\s?\$|\$|€)\s?\d[\d.,]*/;
+  const cards = new Set();
+  for (const img of document.querySelectorAll('img')) {
+    let card = null, el = img.parentElement;
+    for (let up = 0; el && el !== document.body && up < 10; up++, el = el.parentElement) {
       const t = el.innerText || '';
-      if ((t.match(/-\s?\d{1,2}\s?%/g) || []).length > 1 || t.length > 600) break;
-      if (el.querySelector('img') && priceRe.test(t)) card = el;
+      const n = (t.match(pctAll) || []).length;
+      if (n > 1 || t.length > 700) break;
+      if (n === 1 && priceRe.test(t)) card = el;
     }
-    if (!card) continue;
-    const lines = (card.innerText || '').split('\n').map((x) => x.trim()).filter(Boolean);
+    if (card) cards.add(card);
+  }
+  const out = [], seen = new Set();
+  for (const card of cards) {
+    const text = card.innerText || '';
+    const lines = text.split('\n').map((x) => x.trim()).filter(Boolean);
     const title = lines.filter((x) => x.length > 12 && !priceRe.test(x) && !pctRe.test(x))
       .sort((a, b) => b.length - a.length)[0];
     if (!title || seen.has(title)) continue;
@@ -670,10 +677,18 @@ DEALS_JS = r"""
     const price = (lines.find((x, i) => priceRe.test(x) && i !== disc && i !== disc + 1) || '').match(priceRe)?.[0] || '';
     const a = card.closest('a[href]') || card.querySelector('a[href]');
     const img = card.querySelector('img');
-    out.push({title, pct: +(card.innerText.match(pctRe) || [])[1] || 0, price, saving,
+    out.push({title, pct: +(text.match(pctRe) || [])[1] || 0, price, saving,
               url: a ? a.href : '', img: img ? (img.currentSrc || img.src || '') : ''});
   }
   return out;
+}
+"""
+# When no card is found: what the page shows around its percentages, for the log.
+DEALS_DEBUG_JS = r"""
+() => {
+  const t = document.body.innerText || '';
+  return {imgs: document.images.length, url: location.href,
+          around: (t.match(/.{0,60}\d{1,2}\s?%.{0,60}/g) || []).slice(0, 8)};
 }
 """
 DEALS_SHOWN = 10
@@ -691,6 +706,11 @@ async def read_deals(page):
         except PlaywrightError:
             break
         await page.wait_for_timeout(1500)
+    if not found:
+        try:
+            print("deals: no card found:", json.dumps(await page.evaluate(DEALS_DEBUG_JS), ensure_ascii=False)[:1500])
+        except PlaywrightError:
+            pass
     deals = sorted(found.values(), key=lambda d: -d["pct"])[:DEALS_SHOWN]
     for d in deals:
         if not str(d.get("url", "")).startswith("http"):  # a card without a link: search for its title

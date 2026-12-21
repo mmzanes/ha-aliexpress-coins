@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.4
+
+- Coin discounts: find the product cards from their pictures and read each card's whole
+  text, since the page splits "-65%" and prices over several pieces (0.11.3 found none).
+  When none is found, the log shows what the page has around its percentages.
+
 ## 0.11.3
 
 - **Best coin discounts today**: at the check-in the run reads the coins page's *For you*
