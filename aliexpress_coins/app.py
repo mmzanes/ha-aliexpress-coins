@@ -48,6 +48,7 @@ import string
 import subprocess
 import tempfile
 import time
+import urllib.parse
 from contextlib import closing
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
@@ -155,6 +156,9 @@ TEXT = {
         "login_open": "The login browser is open. It closes by itself after 15 minutes.",
         "screenshot": "Last screenshot",
         "import": "Import login from a computer",
+        "deals": "Best coin discounts today",
+        "deals_note": "From the For you list on your coins page at today's check-in, with coins applied. "
+                      "AliExpress picks these for your account; check the price on the item page.",
         "i_note": "Logged in to AliExpress in Chrome on your computer? Send that login here with the "
                   "Chrome extension instead of logging in again in the phone browser.",
         "details": "Details", "see_shot": "See screenshot", "working": "Working…",
@@ -207,6 +211,9 @@ TEXT = {
         "login_open": "O navegador de login está aberto. Ele fecha sozinho após 15 minutos.",
         "screenshot": "Última captura de tela",
         "import": "Importar login do computador",
+        "deals": "Melhores descontos com moedas hoje",
+        "deals_note": "Da lista Para você da sua página de moedas, no check-in de hoje, com as moedas "
+                      "aplicadas. O AliExpress escolhe esses itens para a sua conta; confira o preço na página do item.",
         "i_note": "Está logado no AliExpress no Chrome do computador? Envie esse login para cá com a "
                   "extensão do Chrome, em vez de logar de novo no navegador de celular.",
         "details": "Detalhes", "see_shot": "Ver captura", "working": "Aguarde…",
@@ -636,6 +643,72 @@ async def do_tasks(ctx, page, run, force=frozenset()):
     }
 
 
+# Reads the product cards of the coins page's "For you" list: each card shows the
+# coins discount ("-65%"), the price with coins applied and, often, what the coins
+# take off ("Disc: R$7,96"). Kept to text and links, so a new layout just finds none.
+DEALS_JS = r"""
+() => {
+  const pctRe = /-\s?(\d{1,2})\s?%/, priceRe = /(R\$|US\s?\$|\$|€)\s?\d[\d.,]*/;
+  const out = [], seen = new Set();
+  const leaves = [...document.querySelectorAll('body *')].filter(
+    (e) => e.children.length === 0 && (e.textContent || '').length < 12 && pctRe.test(e.textContent || ''));
+  for (const leaf of leaves) {
+    let card = null;
+    for (let el = leaf.parentElement; el && el !== document.body; el = el.parentElement) {
+      const t = el.innerText || '';
+      if ((t.match(/-\s?\d{1,2}\s?%/g) || []).length > 1 || t.length > 600) break;
+      if (el.querySelector('img') && priceRe.test(t)) card = el;
+    }
+    if (!card) continue;
+    const lines = (card.innerText || '').split('\n').map((x) => x.trim()).filter(Boolean);
+    const title = lines.filter((x) => x.length > 12 && !priceRe.test(x) && !pctRe.test(x))
+      .sort((a, b) => b.length - a.length)[0];
+    if (!title || seen.has(title)) continue;
+    seen.add(title);
+    const disc = lines.findIndex((x) => /disc|desc/i.test(x));
+    const saving = disc < 0 ? '' : ((lines[disc].match(priceRe) || lines[disc + 1]?.match(priceRe) || [''])[0]);
+    const price = (lines.find((x, i) => priceRe.test(x) && i !== disc && i !== disc + 1) || '').match(priceRe)?.[0] || '';
+    const a = card.closest('a[href]') || card.querySelector('a[href]');
+    const img = card.querySelector('img');
+    out.push({title, pct: +(card.innerText.match(pctRe) || [])[1] || 0, price, saving,
+              url: a ? a.href : '', img: img ? (img.currentSrc || img.src || '') : ''});
+  }
+  return out;
+}
+"""
+DEALS_SHOWN = 10
+
+
+async def read_deals(page):
+    """The For you list's biggest coin discounts (scrolls it to load more cards)."""
+    found = {}
+    for _ in range(8):
+        try:
+            for d in await page.evaluate(DEALS_JS):
+                if d.get("pct"):
+                    found.setdefault(d["title"], d)
+            await page.evaluate("window.scrollBy(0, 1400)")
+        except PlaywrightError:
+            break
+        await page.wait_for_timeout(1500)
+    deals = sorted(found.values(), key=lambda d: -d["pct"])[:DEALS_SHOWN]
+    for d in deals:
+        if not str(d.get("url", "")).startswith("http"):  # a card without a link: search for its title
+            d["url"] = "https://www.aliexpress.com/wholesale?SearchText=" + urllib.parse.quote(d["title"][:80])
+    return deals
+
+
+async def save_deals(page):
+    """Keep today's best coin discounts for the panel; never fails the check-in."""
+    try:
+        deals = await read_deals(page)
+        await save_tasks("deals", date=now().date().isoformat(), items=deals,
+                         checked_at=now().isoformat(timespec="seconds"))
+        print(f"deals: {len(deals)} coin discounts kept")
+    except Exception as e:
+        print("deals:", type(e).__name__, e)
+
+
 async def run_tasks(ctx, page, run, force=frozenset()):
     today = now().date().isoformat()
     st = load_status().get("tasks") or {}
@@ -747,6 +820,8 @@ async def collect(tasks_only=False, force=frozenset()):
                     result = ("error", f"Clicked '{clicked}' but got no confirmation")
                 else:
                     result = ("button_not_found", "No check-in button on the coins page")
+            if result and result[0] == "collected":
+                await save_deals(page)  # the coins page is still open after the check-in
             if result is None:
                 await run_tasks(ctx, page, run, force)
             elif EXTRA_TASKS and result[0] == "collected":
@@ -1029,7 +1104,7 @@ async def worker_state(request):
     if not isinstance(body, dict) or not isinstance(body.get("status"), str):
         return web.json_response({"error": "Expected the worker's status object"}, status=400)
     st = load_status()
-    for key in ("status", "detail", "checked_at", "last_success", "tasks"):
+    for key in ("status", "detail", "checked_at", "last_success", "tasks", "deals"):
         if key in body:
             st[key] = body[key]
     st["ran_on"] = str(body.get("ran_on") or "")[:64]
@@ -1137,6 +1212,27 @@ def split_error(text):
     text = short_urls(text or "").strip()
     head = re.split(r";\s|\s\(|:\s(?=[A-Z])", text, maxsplit=1)[0].strip().rstrip(".")
     return head, (text if len(text) > len(head) + 2 else "")
+
+
+def deals_card(st, t):
+    """Today's best coin discounts, or nothing before today's check-in has read them."""
+    esc = html.escape
+    d = st.get("deals") or {}
+    items = d.get("items") or []
+    if d.get("date") != now().date().isoformat() or not items:
+        return ""
+    rows = []
+    for i in items:
+        url = i.get("url") if str(i.get("url", "")).startswith("https://") else ""
+        img = (f'<img src="{esc(i["img"])}" alt="" loading="lazy">'
+               if str(i.get("img", "")).startswith("https://") else '<span class="noimg"></span>')
+        title = esc(i.get("title", ""))
+        title = f'<a href="{esc(url)}" target="_blank" rel="noopener">{title}</a>' if url else title
+        saving = f' · −{esc(i["saving"])}' if i.get("saving") else ""
+        rows.append(f'<li class="deal">{img}<span class="title">{title}<small>{esc(i.get("price", ""))}{saving}</small>'
+                    f'</span><b class="pct">−{int(i.get("pct") or 0)}%</b></li>')
+    return (f'<section class="card deals"><h2>{t["deals"]}</h2><p class="note">{t["deals_note"]}</p>'
+            f'<ul class="list">{"".join(rows)}</ul></section>')
 
 
 async def index(request):
@@ -1331,7 +1427,7 @@ async def index(request):
         login_expires=esc((fmt_time(expires) or "")[:10] or t["unknown"]),
         extra=extra,
         actions=actions,
-        tasks=task_list,
+        tasks=task_list + deals_card(st, t),
         side=import_card,
         shot=shot,
         help=t["help"],

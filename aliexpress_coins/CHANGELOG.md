@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.3
+
+- **Best coin discounts today**: at the check-in the run reads the coins page's *For you*
+  list and the panel shows its 10 biggest coin discounts (percent, price with coins,
+  what the coins take off, link to the item). Also when the run is on a worker.
+
 ## 0.11.2
 
 - **Coin tasks work again**: since mid-December the coins page shows no task until
