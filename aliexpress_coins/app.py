@@ -303,6 +303,10 @@ async def push_state(st):
         "login_expires": login_expires(),
         "ran_on": st.get("ran_on") or "Home Assistant",
     }
+    dl = st.get("deals") or {}
+    # Today's best coin discounts, for a dashboard card (the panel shows them too).
+    attrs["deals"] = [{k: d.get(k) for k in ("title", "pct", "price", "url", "img")}
+                      for d in dl.get("items") or []] if dl.get("date") == now().date().isoformat() else []
     if EXTRA_TASKS:
         tk = st.get("tasks") or {}
         attrs.update(

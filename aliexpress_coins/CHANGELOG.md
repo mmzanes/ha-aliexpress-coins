@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.6
+
+- The sensor has a `deals` attribute with today's best coin discounts, so a dashboard
+  can show them too.
+
 ## 0.11.5
 
 - Coin discounts: the mobile web page shows them as "10% off", not "-65%" as the app

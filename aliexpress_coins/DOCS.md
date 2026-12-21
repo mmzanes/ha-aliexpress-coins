@@ -157,6 +157,7 @@ restart, the sensor comes back within 10 minutes.
 | `checked_at` | When the last run finished (ISO 8601). |
 | `detail` | A short explanation of the result. |
 | `login_expires` | When the login cookies expire (ISO 8601), or `null` when not logged in. |
+| `deals` | Today's 10 best coin discounts from the coins page, as a list of `title`, `pct`, `price`, `url` and `img`. Empty until today's check-in has read them. |
 
 With `extra_tasks` turned on, the sensor also has these attributes:
 
@@ -169,6 +170,16 @@ With `extra_tasks` turned on, the sensor also has these attributes:
 | `tasks_failed` | Unfinished tasks the add-on tried, with why they were not done (refused by AliExpress, not counted, not found on the page, out of time). |
 | `new_tasks` | Tasks seen for the first time in the last run, with what happened to them. Empty on the very first run. |
 | `tasks_checked_at` | When the task run finished. |
+
+To show the discounts on a dashboard, use a Markdown card:
+
+```yaml
+type: markdown
+content: >-
+  {% for d in state_attr('sensor.aliexpress_coins', 'deals') or [] %}
+  **−{{ d.pct }}%** [{{ d.title[:60] }}]({{ d.url }}) — {{ d.price }}
+  {% else %}No discounts read today yet.{% endfor %}
+```
 
 Use `last_success` to check whether today's check-in is already done, for example
 to skip a reminder:
