@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.8
+
+- A run on another computer sends that survey of the page too, and the add-on's log
+  shows it.
+
 ## 0.11.7
 
 - Coin discounts: the log lists every percentage the coins page shows, to check that

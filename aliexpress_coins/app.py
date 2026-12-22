@@ -724,8 +724,10 @@ async def read_deals(page):
         except PlaywrightError:
             break
         await page.wait_for_timeout(1500)
+    survey = None
     try:  # what the page shows, to check the discounts read are the ones it has
-        print("deals: page:", json.dumps(await page.evaluate(DEALS_SURVEY_JS), ensure_ascii=False)[:2500])
+        survey = json.dumps(await page.evaluate(DEALS_SURVEY_JS), ensure_ascii=False)[:2500]
+        print("deals: page:", survey)
     except PlaywrightError:
         pass
     if not found:
@@ -737,14 +739,14 @@ async def read_deals(page):
     for d in deals:
         if not str(d.get("url", "")).startswith("http"):  # a card without a link: search for its title
             d["url"] = "https://www.aliexpress.com/wholesale?SearchText=" + urllib.parse.quote(d["title"][:80])
-    return deals
+    return deals, survey
 
 
 async def save_deals(page):
     """Keep today's best coin discounts for the panel; never fails the check-in."""
     try:
-        deals = await read_deals(page)
-        await save_tasks("deals", date=now().date().isoformat(), items=deals,
+        deals, survey = await read_deals(page)
+        await save_tasks("deals", date=now().date().isoformat(), items=deals, survey=survey,
                          checked_at=now().isoformat(timespec="seconds"))
         print(f"deals: {len(deals)} coin discounts kept")
     except Exception as e:
@@ -1150,6 +1152,9 @@ async def worker_state(request):
         if key in body:
             st[key] = body[key]
     st["ran_on"] = str(body.get("ran_on") or "")[:64]
+    survey = (body.get("deals") or {}).get("survey") if isinstance(body.get("deals"), dict) else None
+    if survey and survey != (load_status().get("deals") or {}).get("survey"):
+        print(f"deals on {st['ran_on']}: page:", str(survey)[:2500])  # the worker's log is on its computer
     remember_worker(st, body.get("worker"))
     with open(STATUS_FILE, "w", encoding="utf-8") as f:
         json.dump(st, f)
