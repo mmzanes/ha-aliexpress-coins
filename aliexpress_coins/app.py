@@ -686,16 +686,29 @@ DEALS_JS = r"""
     // "R$50,60 | R$101,20 | Extra 10% off": the store's sale price, the price before,
     // and what the coins still take off the sale price (the item page says "50% off"
     // and "extra off with coins" for the same prices). So the coins are applied here.
-    const prices = lines.filter((x, i) => i !== disc && i !== disc + 1)
-      .flatMap((x) => x.match(new RegExp(priceRe.source, 'g')) || []);
-    const sale = prices[0] || '';
+    // Not every amount is a price: "Free shipping over R$99,00" comes before it. The
+    // price before is the one the page strikes through, and the sale price the last
+    // one ahead of it; with nothing struck through, there is only a sale price.
+    const amount = new RegExp(priceRe.source, 'g');
+    const notPrice = /shipping|frete|envio|over|acima|orders?|pedidos?|save|poupe|econom/i;
+    const prices = lines.filter((x, i) => i !== disc && i !== disc + 1 && !notPrice.test(x.replace(amount, ''))
+                                          && !/(over|above|acima de|a partir de)\s*$/i.test(lines[i - 1] || ''))
+      .flatMap((x) => x.match(amount) || []);
+    let struck = '';
+    for (const el of card.querySelectorAll('*')) {
+      if (!getComputedStyle(el).textDecorationLine.includes('line-through')) continue;
+      struck = ((el.innerText || el.textContent || '').replace(/\s+/g, '').match(priceRe) || [''])[0];
+      if (struck) break;
+    }
+    const at = struck ? prices.findIndex((p) => p.replace(/\s+/g, '') === struck) : -1;
+    const sale = (at > 0 ? prices[at - 1] : prices.filter((p, i) => i !== at).pop()) || '';
     const num = (p) => {
       const d = p.replace(/[^\d.,]/g, '');
       const m = d.match(/[.,](\d{1,2})$/);
       return m ? +(d.slice(0, -m[0].length).replace(/[.,]/g, '') + '.' + m[1]) : +d.replace(/[.,]/g, '');
     };
     const now = sale ? num(sale) : 0;
-    const was = prices.slice(1).find((p) => num(p) > now) || '';
+    const was = at >= 0 && num(prices[at]) > now ? prices[at] : '';
     const a = card.closest('a[href]') || card.querySelector('a[href]');
     const img = card.querySelector('img');
     const m = text.match(pctRe) || [];
@@ -1279,8 +1292,8 @@ def deals_card(st, t):
         title = esc(i.get("title", ""))
         title = f'<a href="{esc(url)}" target="_blank" rel="noopener">{title}</a>' if url else title
         was = f' <s>{esc(i["was"])}</s>' if i.get("was") else ""
-        extra = f' · {t["deals_coins"]} −{int(i["extra"])}%' if i.get("extra") and i.get("was") else ""
-        rows.append(f'<li class="deal">{img}<span class="title">{title}<small>{esc(i.get("price", ""))}{was}{extra}</small>'
+        extra = f' · {t["deals_coins"]} −{int(i["extra"])}% ≈ {esc(i.get("price", ""))}' if i.get("extra") else ""
+        rows.append(f'<li class="deal">{img}<span class="title">{title}<small>{esc(i.get("sale") or i.get("price", ""))}{was}{extra}</small>'
                     f'</span><b class="pct">−{int(i.get("pct") or 0)}%</b></li>')
     return (f'<section class="card deals"><h2>{t["deals"]}</h2><p class="note">{t["deals_note"]}</p>'
             f'<ul class="list">{"".join(rows)}</ul></section>')

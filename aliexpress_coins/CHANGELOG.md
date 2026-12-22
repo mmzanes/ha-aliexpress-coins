@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.2
+
+- Coin discounts: "Free shipping over R$99,00" was read as the item's price, which made
+  up huge discounts. The price before is now the one the page strikes through, and an
+  item without one has only the coins' discount.
+- The panel shows the store's price first and the estimate with coins after it.
+
 ## 0.12.1
 
 - Coin discounts: the price on the card does not include the coins (0.12.0 said it did).
