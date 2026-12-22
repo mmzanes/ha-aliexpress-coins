@@ -158,7 +158,8 @@ TEXT = {
         "import": "Import login from a computer",
         "deals": "Best coin discounts today",
         "deals_coins": "coins",
-        "deals_note": "From the For you list on your coins page at today's check-in, with coins applied. "
+        "deals_note": "From the For you list on your coins page at today's check-in: the store's sale plus the coins, "
+                      "against the price before. The price with coins is an estimate. "
                       "AliExpress picks these for your account; check the price on the item page.",
         "i_note": "Logged in to AliExpress in Chrome on your computer? Send that login here with the "
                   "Chrome extension instead of logging in again in the phone browser.",
@@ -214,8 +215,8 @@ TEXT = {
         "import": "Importar login do computador",
         "deals": "Melhores descontos com moedas hoje",
         "deals_coins": "moedas",
-        "deals_note": "Da lista Para você da sua página de moedas, no check-in de hoje, com as moedas "
-                      "aplicadas. O AliExpress escolhe esses itens para a sua conta; confira o preço na página do item.",
+        "deals_note": "Da lista Para você da sua página de moedas, no check-in de hoje: promoção da loja "
+                      "mais as moedas, contra o preço antes. O preço com moedas é uma estimativa. O AliExpress escolhe esses itens para a sua conta; confira o preço na página do item.",
         "i_note": "Está logado no AliExpress no Chrome do computador? Envie esse login para cá com a "
                   "extensão do Chrome, em vez de logar de novo no navegador de celular.",
         "details": "Detalhes", "see_shot": "Ver captura", "working": "Aguarde…",
@@ -307,7 +308,7 @@ async def push_state(st):
     }
     dl = st.get("deals") or {}
     # Today's best coin discounts, for a dashboard card (the panel shows them too).
-    attrs["deals"] = [{k: d.get(k) for k in ("title", "pct", "extra", "price", "was", "url", "img")}
+    attrs["deals"] = [{k: d.get(k) for k in ("title", "pct", "extra", "price", "sale", "was", "url", "img")}
                       for d in dl.get("items") or []] if dl.get("date") == now().date().isoformat() else []
     if EXTRA_TASKS:
         tk = st.get("tasks") or {}
@@ -680,27 +681,33 @@ DEALS_JS = r"""
       .sort((a, b) => b.length - a.length)[0];
     if (!title || seen.has(title)) continue;
     seen.add(title);
-    const disc = lines.findIndex((x) => /disc|desc/i.test(x));
+    const disc = lines.findIndex((x) => /^(disc|desc)[a-z]*\.?\s*:/i.test(x));
     const saving = disc < 0 ? '' : ((lines[disc].match(priceRe) || lines[disc + 1]?.match(priceRe) || [''])[0]);
-    // Each card shows the price with coins first, then the price before ("R$32,63 |
-    // R$88,88 | Extra 10% off"): the discount is between the two, the "Extra" only
-    // what the coins add to it.
+    // "R$50,60 | R$101,20 | Extra 10% off": the store's sale price, the price before,
+    // and what the coins still take off the sale price (the item page says "50% off"
+    // and "extra off with coins" for the same prices). So the coins are applied here.
     const prices = lines.filter((x, i) => i !== disc && i !== disc + 1)
       .flatMap((x) => x.match(new RegExp(priceRe.source, 'g')) || []);
-    const price = prices[0] || '';
+    const sale = prices[0] || '';
     const num = (p) => {
       const d = p.replace(/[^\d.,]/g, '');
       const m = d.match(/[.,](\d{1,2})$/);
       return m ? +(d.slice(0, -m[0].length).replace(/[.,]/g, '') + '.' + m[1]) : +d.replace(/[.,]/g, '');
     };
-    const now = price ? num(price) : 0;
+    const now = sale ? num(sale) : 0;
     const was = prices.slice(1).find((p) => num(p) > now) || '';
     const a = card.closest('a[href]') || card.querySelector('a[href]');
     const img = card.querySelector('img');
     const m = text.match(pctRe) || [];
     const extra = +(m[1] || m[2]) || 0;
-    const pct = was && now ? Math.round((1 - now / num(was)) * 100) : extra;
-    out.push({title, pct, extra, price, was, saving,
+    const final = now * (1 - extra / 100);
+    const comma = /,\d{1,2}$/.test(sale);
+    const price = sale.replace(/\d[\d.,]*/, () => {
+      const [i, c] = final.toFixed(2).split('.');
+      return i.replace(/\B(?=(\d{3})+$)/g, comma ? '.' : ',') + (comma ? ',' : '.') + c;
+    });
+    const pct = was && now ? Math.round((1 - final / num(was)) * 100) : extra;
+    out.push({title, pct, extra, price, sale, was, saving,
               url: a ? a.href : '', img: img ? (img.currentSrc || img.src || '') : ''});
   }
   return out;
@@ -712,17 +719,6 @@ DEALS_DEBUG_JS = r"""
   const t = document.body.innerText || '';
   return {imgs: document.images.length, url: location.href,
           around: (t.replace(/\n+/g, ' | ').match(/.{0,120}\d{1,2}\s?%.{0,120}/g) || []).slice(0, 4)};
-}
-"""
-# Every percentage on the page with how often it shows, and the text around two
-# cards, so the log shows whether bigger discounts exist than the ones read.
-DEALS_SURVEY_JS = r"""
-() => {
-  const t = (document.body.innerText || '').replace(/\n+/g, ' | ');
-  const count = {};
-  for (const m of t.match(/[-−–]?\s?\d{1,3}\s?%(?:\s?off)?/gi) || []) count[m.replace(/\s/g, '')] = (count[m.replace(/\s/g, '')] || 0) + 1;
-  const big = (t.match(/.{0,160}[-−–]\s?[2-9]\d\s?%.{0,160}/g) || []).slice(0, 3);
-  return {url: location.href, percents: count, big, sample: (t.match(/.{0,200}\d{1,2}\s?%\s?off.{0,200}/gi) || []).slice(0, 2)};
 }
 """
 DEALS_SHOWN = 10
@@ -740,12 +736,6 @@ async def read_deals(page):
         except PlaywrightError:
             break
         await page.wait_for_timeout(1500)
-    survey = None
-    try:  # what the page shows, to check the discounts read are the ones it has
-        survey = json.dumps(await page.evaluate(DEALS_SURVEY_JS), ensure_ascii=False)[:2500]
-        print("deals: page:", survey)
-    except PlaywrightError:
-        pass
     if not found:
         try:
             print("deals: no card found:", json.dumps(await page.evaluate(DEALS_DEBUG_JS), ensure_ascii=False)[:1500])
@@ -755,14 +745,14 @@ async def read_deals(page):
     for d in deals:
         if not str(d.get("url", "")).startswith("http"):  # a card without a link: search for its title
             d["url"] = "https://www.aliexpress.com/wholesale?SearchText=" + urllib.parse.quote(d["title"][:80])
-    return deals, survey
+    return deals
 
 
 async def save_deals(page):
     """Keep today's best coin discounts for the panel; never fails the check-in."""
     try:
-        deals, survey = await read_deals(page)
-        await save_tasks("deals", date=now().date().isoformat(), items=deals, survey=survey,
+        deals = await read_deals(page)
+        await save_tasks("deals", date=now().date().isoformat(), items=deals,
                          checked_at=now().isoformat(timespec="seconds"))
         print(f"deals: {len(deals)} coin discounts kept")
     except Exception as e:
@@ -1157,14 +1147,6 @@ async def worker_login(request):
     return web.json_response({"cookies": cookies, "login_expires": login_expires()})
 
 
-printed_survey = None
-
-
-async def api_deals(request):
-    """Today's coin discounts as read, with the survey of the page they came from."""
-    return web.json_response(load_status().get("deals") or {})
-
-
 async def worker_state(request):
     """The worker's status: becomes this add-on's, so the panel, the sensor and
     the keepalive all show the run that happened on the worker's computer."""
@@ -1176,11 +1158,6 @@ async def worker_state(request):
         if key in body:
             st[key] = body[key]
     st["ran_on"] = str(body.get("ran_on") or "")[:64]
-    survey = (body.get("deals") or {}).get("survey") if isinstance(body.get("deals"), dict) else None
-    global printed_survey
-    if survey and survey != printed_survey:  # the worker's own log is on its computer
-        printed_survey = survey
-        print(f"deals on {st['ran_on']}: page:", str(survey)[:2500])
     remember_worker(st, body.get("worker"))
     with open(STATUS_FILE, "w", encoding="utf-8") as f:
         json.dump(st, f)
@@ -1552,7 +1529,6 @@ app.router.add_post("/login/stop", login_stop)
 app.router.add_get("/websockify", websockify)
 app.router.add_post("/api/collect", api_collect)
 app.router.add_post("/api/tasks", api_tasks)
-app.router.add_get("/api/deals", api_deals)
 app.router.add_post("/login/import", panel_import)
 app.router.add_post("/login/token", panel_token)
 app.router.add_get("/last.png", last_png)

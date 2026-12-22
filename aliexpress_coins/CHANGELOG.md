@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.1
+
+- Coin discounts: the price on the card does not include the coins (0.12.0 said it did).
+  The coins' "Extra 10% off" is now taken off it, for the price and the total discount;
+  `sale` holds the price without coins.
+- Removed the page survey and `GET /api/deals`, which were only for diagnosis.
+
 ## 0.12.0
 
 - Coin discounts: the discount is now the price with coins against the price before
