@@ -1144,6 +1144,11 @@ async def worker_login(request):
 printed_survey = None
 
 
+async def api_deals(request):
+    """Today's coin discounts as read, with the survey of the page they came from."""
+    return web.json_response(load_status().get("deals") or {})
+
+
 async def worker_state(request):
     """The worker's status: becomes this add-on's, so the panel, the sensor and
     the keepalive all show the run that happened on the worker's computer."""
@@ -1530,6 +1535,7 @@ app.router.add_post("/login/stop", login_stop)
 app.router.add_get("/websockify", websockify)
 app.router.add_post("/api/collect", api_collect)
 app.router.add_post("/api/tasks", api_tasks)
+app.router.add_get("/api/deals", api_deals)
 app.router.add_post("/login/import", panel_import)
 app.router.add_post("/login/token", panel_token)
 app.router.add_get("/last.png", last_png)

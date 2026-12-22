@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.10
+
+- `GET /api/deals` on the panel returns today's coin discounts and the page survey.
+
 ## 0.11.9
 
 - A run on another computer sends that survey of the page too, and the add-on's log
