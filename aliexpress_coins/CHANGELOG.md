@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.7
+
+- Coin discounts: the log lists every percentage the coins page shows, to check that
+  the discounts read are the biggest ones.
+
 ## 0.11.6
 
 - The sensor has a `deals` attribute with today's best coin discounts, so a dashboard

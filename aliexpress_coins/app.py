@@ -698,6 +698,17 @@ DEALS_DEBUG_JS = r"""
           around: (t.replace(/\n+/g, ' | ').match(/.{0,120}\d{1,2}\s?%.{0,120}/g) || []).slice(0, 4)};
 }
 """
+# Every percentage on the page with how often it shows, and the text around two
+# cards, so the log shows whether bigger discounts exist than the ones read.
+DEALS_SURVEY_JS = r"""
+() => {
+  const t = (document.body.innerText || '').replace(/\n+/g, ' | ');
+  const count = {};
+  for (const m of t.match(/[-−–]?\s?\d{1,3}\s?%(?:\s?off)?/gi) || []) count[m.replace(/\s/g, '')] = (count[m.replace(/\s/g, '')] || 0) + 1;
+  const big = (t.match(/.{0,160}[-−–]\s?[2-9]\d\s?%.{0,160}/g) || []).slice(0, 3);
+  return {url: location.href, percents: count, big, sample: (t.match(/.{0,200}\d{1,2}\s?%\s?off.{0,200}/gi) || []).slice(0, 2)};
+}
+"""
 DEALS_SHOWN = 10
 
 
@@ -713,6 +724,10 @@ async def read_deals(page):
         except PlaywrightError:
             break
         await page.wait_for_timeout(1500)
+    try:  # what the page shows, to check the discounts read are the ones it has
+        print("deals: page:", json.dumps(await page.evaluate(DEALS_SURVEY_JS), ensure_ascii=False)[:2500])
+    except PlaywrightError:
+        pass
     if not found:
         try:
             print("deals: no card found:", json.dumps(await page.evaluate(DEALS_DEBUG_JS), ensure_ascii=False)[:1500])
