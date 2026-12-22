@@ -1141,6 +1141,9 @@ async def worker_login(request):
     return web.json_response({"cookies": cookies, "login_expires": login_expires()})
 
 
+printed_survey = None
+
+
 async def worker_state(request):
     """The worker's status: becomes this add-on's, so the panel, the sensor and
     the keepalive all show the run that happened on the worker's computer."""
@@ -1153,8 +1156,10 @@ async def worker_state(request):
             st[key] = body[key]
     st["ran_on"] = str(body.get("ran_on") or "")[:64]
     survey = (body.get("deals") or {}).get("survey") if isinstance(body.get("deals"), dict) else None
-    if survey and survey != (load_status().get("deals") or {}).get("survey"):
-        print(f"deals on {st['ran_on']}: page:", str(survey)[:2500])  # the worker's log is on its computer
+    global printed_survey
+    if survey and survey != printed_survey:  # the worker's own log is on its computer
+        printed_survey = survey
+        print(f"deals on {st['ran_on']}: page:", str(survey)[:2500])
     remember_worker(st, body.get("worker"))
     with open(STATUS_FILE, "w", encoding="utf-8") as f:
         json.dump(st, f)
