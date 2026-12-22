@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0
+
+- Coin discounts: the discount is now the price with coins against the price before
+  (R$32,63 instead of R$88,88 is −63%). The page's "Extra 10% off" is only what the
+  coins add, and the list was sorted by it. Both prices and the coins' share are shown.
+
 ## 0.11.10
 
 - `GET /api/deals` on the panel returns today's coin discounts and the page survey.

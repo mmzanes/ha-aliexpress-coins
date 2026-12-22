@@ -157,7 +157,7 @@ restart, the sensor comes back within 10 minutes.
 | `checked_at` | When the last run finished (ISO 8601). |
 | `detail` | A short explanation of the result. |
 | `login_expires` | When the login cookies expire (ISO 8601), or `null` when not logged in. |
-| `deals` | Today's 10 best coin discounts from the coins page, as a list of `title`, `pct`, `price`, `url` and `img`. Empty until today's check-in has read them. |
+| `deals` | Today's 10 best coin discounts from the coins page, as a list of `title`, `pct` (the discount: the price with coins against the price before), `extra` (what the coins add, the page's "Extra 10% off"), `price`, `was` (the price before), `url` and `img`. Empty until today's check-in has read them. |
 
 With `extra_tasks` turned on, the sensor also has these attributes:
 
@@ -177,7 +177,7 @@ To show the discounts on a dashboard, use a Markdown card:
 type: markdown
 content: >-
   {% for d in state_attr('sensor.aliexpress_coins', 'deals') or [] %}
-  **−{{ d.pct }}%** [{{ d.title[:60] }}]({{ d.url }}) — {{ d.price }}
+  **−{{ d.pct }}%** [{{ d.title[:60] }}]({{ d.url }}) — {{ d.price }} ~~{{ d.was }}~~
   {% else %}No discounts read today yet.{% endfor %}
 ```
 

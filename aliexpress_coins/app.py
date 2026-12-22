@@ -157,6 +157,7 @@ TEXT = {
         "screenshot": "Last screenshot",
         "import": "Import login from a computer",
         "deals": "Best coin discounts today",
+        "deals_coins": "coins",
         "deals_note": "From the For you list on your coins page at today's check-in, with coins applied. "
                       "AliExpress picks these for your account; check the price on the item page.",
         "i_note": "Logged in to AliExpress in Chrome on your computer? Send that login here with the "
@@ -212,6 +213,7 @@ TEXT = {
         "screenshot": "Última captura de tela",
         "import": "Importar login do computador",
         "deals": "Melhores descontos com moedas hoje",
+        "deals_coins": "moedas",
         "deals_note": "Da lista Para você da sua página de moedas, no check-in de hoje, com as moedas "
                       "aplicadas. O AliExpress escolhe esses itens para a sua conta; confira o preço na página do item.",
         "i_note": "Está logado no AliExpress no Chrome do computador? Envie esse login para cá com a "
@@ -305,7 +307,7 @@ async def push_state(st):
     }
     dl = st.get("deals") or {}
     # Today's best coin discounts, for a dashboard card (the panel shows them too).
-    attrs["deals"] = [{k: d.get(k) for k in ("title", "pct", "price", "url", "img")}
+    attrs["deals"] = [{k: d.get(k) for k in ("title", "pct", "extra", "price", "was", "url", "img")}
                       for d in dl.get("items") or []] if dl.get("date") == now().date().isoformat() else []
     if EXTRA_TASKS:
         tk = st.get("tasks") or {}
@@ -680,11 +682,25 @@ DEALS_JS = r"""
     seen.add(title);
     const disc = lines.findIndex((x) => /disc|desc/i.test(x));
     const saving = disc < 0 ? '' : ((lines[disc].match(priceRe) || lines[disc + 1]?.match(priceRe) || [''])[0]);
-    const price = (lines.find((x, i) => priceRe.test(x) && i !== disc && i !== disc + 1) || '').match(priceRe)?.[0] || '';
+    // Each card shows the price with coins first, then the price before ("R$32,63 |
+    // R$88,88 | Extra 10% off"): the discount is between the two, the "Extra" only
+    // what the coins add to it.
+    const prices = lines.filter((x, i) => i !== disc && i !== disc + 1)
+      .flatMap((x) => x.match(new RegExp(priceRe.source, 'g')) || []);
+    const price = prices[0] || '';
+    const num = (p) => {
+      const d = p.replace(/[^\d.,]/g, '');
+      const m = d.match(/[.,](\d{1,2})$/);
+      return m ? +(d.slice(0, -m[0].length).replace(/[.,]/g, '') + '.' + m[1]) : +d.replace(/[.,]/g, '');
+    };
+    const now = price ? num(price) : 0;
+    const was = prices.slice(1).find((p) => num(p) > now) || '';
     const a = card.closest('a[href]') || card.querySelector('a[href]');
     const img = card.querySelector('img');
     const m = text.match(pctRe) || [];
-    out.push({title, pct: +(m[1] || m[2]) || 0, price, saving,
+    const extra = +(m[1] || m[2]) || 0;
+    const pct = was && now ? Math.round((1 - now / num(was)) * 100) : extra;
+    out.push({title, pct, extra, price, was, saving,
               url: a ? a.href : '', img: img ? (img.currentSrc || img.src || '') : ''});
   }
   return out;
@@ -1285,8 +1301,9 @@ def deals_card(st, t):
                if str(i.get("img", "")).startswith("https://") else '<span class="noimg"></span>')
         title = esc(i.get("title", ""))
         title = f'<a href="{esc(url)}" target="_blank" rel="noopener">{title}</a>' if url else title
-        saving = f' · −{esc(i["saving"])}' if i.get("saving") else ""
-        rows.append(f'<li class="deal">{img}<span class="title">{title}<small>{esc(i.get("price", ""))}{saving}</small>'
+        was = f' <s>{esc(i["was"])}</s>' if i.get("was") else ""
+        extra = f' · {t["deals_coins"]} −{int(i["extra"])}%' if i.get("extra") and i.get("was") else ""
+        rows.append(f'<li class="deal">{img}<span class="title">{title}<small>{esc(i.get("price", ""))}{was}{extra}</small>'
                     f'</span><b class="pct">−{int(i.get("pct") or 0)}%</b></li>')
     return (f'<section class="card deals"><h2>{t["deals"]}</h2><p class="note">{t["deals_note"]}</p>'
             f'<ul class="list">{"".join(rows)}</ul></section>')
