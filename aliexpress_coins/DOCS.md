@@ -232,7 +232,8 @@ after a successful check-in:
 1. Reload the coins page and read the task list from the AliExpress API.
 2. Pick the first unfinished task that is allowed, tap it and stay on the page it
    opens for as long as it asks, scrolling a little.
-3. Repeat until no allowed task is left. Each run gives each task 2 tries and stops after 25 minutes.
+3. Repeat until no allowed task is left. Each visit a task asks for gets 2 tries, and the run
+   stops after 25 minutes.
 
 Only tasks that open or browse a page, plus the check-in bonus, are allowed. The add-on
 never does:
