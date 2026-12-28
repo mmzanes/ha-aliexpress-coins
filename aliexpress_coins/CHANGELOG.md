@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.3
+
+- Coin tasks that ask for several visits ("3 times a day") can now finish in one run: the
+  2 tries are counted for each visit, not for the whole task, which stopped it after the
+  second visit and showed it as failed. Thanks to MDeeApp (#1).
+
 ## 0.12.2
 
 - Coin discounts: "Free shipping over R$99,00" was read as the item's price, which made
